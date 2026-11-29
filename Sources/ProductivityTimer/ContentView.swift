@@ -8,15 +8,9 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 12) {
             header
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(model.state.tasks) { task in
-                        TaskRow(model: model, activity: task, deletable: true)
-                    }
-                }
-            }
+            TaskGrid(model: model)
             AddTaskForm(model: model)
-            TaskRow(model: model, activity: .none, deletable: false)
+            TaskRow(model: model, activity: .none)
             if let err = model.lastError {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
@@ -121,11 +115,98 @@ struct AddTaskForm: View {
     }
 }
 
+struct TaskGrid: View {
+    let model: AppModel
+    private let spacing: Double = 8
+    private let minSide: Double = 72
+
+    var body: some View {
+        GeometryReader { geo in
+            let tasks = model.state.tasks
+            let fit = GridFit.bestFit(count: tasks.count, width: geo.size.width, height: geo.size.height, spacing: spacing)
+            if tasks.isEmpty {
+                Text("No tasks")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if fit.side >= minSide {
+                grid(tasks, columns: fit.columns, side: fit.side)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            } else {
+                let columns = max(1, Int((geo.size.width + spacing) / (minSide + spacing)))
+                ScrollView {
+                    grid(tasks, columns: columns, side: minSide)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func grid(_ tasks: [Activity], columns: Int, side: Double) -> some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.fixed(side), spacing: spacing), count: columns),
+            spacing: spacing
+        ) {
+            ForEach(tasks) { task in
+                TaskTile(model: model, activity: task)
+                    .frame(width: side, height: side)
+            }
+        }
+    }
+}
+
+struct TaskTile: View {
+    let model: AppModel
+    let activity: Activity
+    @State private var confirmDelete = false
+
+    var body: some View {
+        let isActive = model.state.activeID == activity.id
+        Button {
+            model.select(id: activity.id)
+        } label: {
+            VStack(spacing: 4) {
+                Text(activity.name)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.5)
+                Text(RatioFormat.format(activity.ratio))
+                    .font(.subheadline)
+                    .monospacedDigit()
+                if isActive {
+                    Image(systemName: "play.fill")
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(ActivityButtonStyle(isActive: isActive, cornerRadius: 14))
+        .accessibilityValue(isActive ? "active" : "inactive")
+        .overlay(alignment: .topTrailing) {
+            Button {
+                confirmDelete = true
+            } label: {
+                Image(systemName: "trash").foregroundStyle(.white.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+            .accessibilityLabel("Delete \(activity.name)")
+        }
+        .contextMenu {
+            Button("Delete", role: .destructive) { confirmDelete = true }
+        }
+        .confirmationDialog("Delete \(activity.name)?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) {
+                model.deleteTask(id: activity.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
 struct TaskRow: View {
     let model: AppModel
     let activity: Activity
-    let deletable: Bool
-    @State private var confirmDelete = false
 
     var body: some View {
         let isActive = model.state.activeID == activity.id
@@ -147,21 +228,6 @@ struct TaskRow: View {
             }
             .buttonStyle(ActivityButtonStyle(isActive: isActive))
             .accessibilityValue(isActive ? "active" : "inactive")
-
-            if deletable {
-                Button {
-                    confirmDelete = true
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .accessibilityLabel("Delete \(activity.name)")
-                .confirmationDialog("Delete \(activity.name)?", isPresented: $confirmDelete) {
-                    Button("Delete", role: .destructive) {
-                        model.deleteTask(id: activity.id)
-                    }
-                    Button("Cancel", role: .cancel) {}
-                }
-            }
         }
     }
 }
