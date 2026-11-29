@@ -1,0 +1,84 @@
+import XCTest
+@testable import TimerCore
+
+final class StateStoreTests: XCTestCase {
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    func testRoundTrip() throws {
+        let store = StateStore(url: dir.appendingPathComponent("sub/state.json"))
+        var s = LedgerState(now: t0)
+        let task = try s.addTask(name: "Work", ratio: 0.5)
+        try s.activate(task.id, at: t0)
+        try s.setBalance(123.5, at: t0.addingTimeInterval(7))
+        try store.save(s)
+        let loaded = store.load(now: t0.addingTimeInterval(100))
+        XCTAssertEqual(loaded, s)
+        XCTAssertEqual(loaded.tasks.first?.name, "Work")
+        XCTAssertEqual(loaded.activeID, task.id)
+    }
+
+    func testMissingFile() {
+        let store = StateStore(url: dir.appendingPathComponent("state.json"))
+        XCTAssertEqual(store.load(now: t0), LedgerState(now: t0))
+    }
+
+    func testCorruptFileIsRenamed() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("state.json")
+        try Data("not json {".utf8).write(to: url)
+        let store = StateStore(url: url)
+        let s = store.load(now: t0)
+        XCTAssertEqual(s, LedgerState(now: t0))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let backup = dir.appendingPathComponent("state.corrupt-1700000000.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backup.path))
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "not json {")
+    }
+
+    func testSanitizeDropsInvalid() {
+        var s = LedgerState(now: t0)
+        let good = Activity(id: UUID(), name: "Good", ratio: 1, kind: .task)
+        let dupe = Activity(id: good.id, name: "Dupe", ratio: 1, kind: .task)
+        let bad: [Activity] = [
+            Activity(id: UUID(), name: "NaN", ratio: .nan, kind: .task),
+            Activity(id: UUID(), name: "Big", ratio: 5000, kind: .task),
+            Activity(id: UUID(), name: "  ", ratio: 1, kind: .task),
+            Activity(id: UUID(), name: "Kind", ratio: 1, kind: .none),
+            Activity(id: Activity.countdownID, name: "Builtin", ratio: 1, kind: .task),
+        ]
+        s.tasks = [good] + bad + [dupe]
+        s.activeID = UUID()
+        s.anchorBalance = .infinity
+        s.version = 7
+        s.sanitize()
+        XCTAssertEqual(s.tasks, [good])
+        XCTAssertEqual(s.activeID, Activity.noneID)
+        XCTAssertEqual(s.anchorBalance, 0)
+        XCTAssertEqual(s.version, 1)
+    }
+
+    func testSanitizeKeepsKnownActive() {
+        var s = LedgerState(now: t0)
+        let good = Activity(id: UUID(), name: "Good", ratio: 1, kind: .task)
+        s.tasks = [good]
+        s.activeID = good.id
+        s.sanitize()
+        XCTAssertEqual(s.activeID, good.id)
+    }
+
+    func testDefaultURL() {
+        let url = StateStore.defaultURL()
+        XCTAssertEqual(url.lastPathComponent, "state.json")
+        XCTAssertEqual(url.deletingLastPathComponent().lastPathComponent, "ProductivityTimer")
+    }
+}
