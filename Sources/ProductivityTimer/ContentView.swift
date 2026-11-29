@@ -61,7 +61,13 @@ struct BalanceText: View {
     }
 }
 
-/// Green when active, red otherwise; used for the countdown header and task rows.
+fileprivate extension Color {
+    /// Muted (desaturated) to reduce eye strain while keeping ~4.9:1 contrast with white text.
+    static let activeGreen = Color(.sRGB, red: 63 / 255, green: 125 / 255, blue: 82 / 255)
+    static let inactiveRed = Color(.sRGB, red: 181 / 255, green: 82 / 255, blue: 74 / 255)
+}
+
+/// Muted green when active, muted red otherwise; used for the countdown header and task rows.
 struct ActivityButtonStyle: ButtonStyle {
     let isActive: Bool
     var cornerRadius: CGFloat = 10
@@ -70,7 +76,7 @@ struct ActivityButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: cornerRadius)
         configuration.label
             .foregroundStyle(.white)
-            .background(shape.fill(isActive ? Color.green : Color.red))
+            .background(shape.fill(isActive ? Color.activeGreen : Color.inactiveRed))
             .contentShape(shape)
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
