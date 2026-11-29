@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import TimerCore
@@ -11,14 +12,54 @@ final class AppModel {
     private(set) var lastError: String?
 
     @ObservationIgnored private let store: StateStore
+    @ObservationIgnored private let log: AppLogger
     @ObservationIgnored private var ticker: Timer?
+    @ObservationIgnored private var autosaver: Timer?
+    @ObservationIgnored private var terminateObserver: NSObjectProtocol?
+    @ObservationIgnored private var windowCloseObserver: NSObjectProtocol?
 
-    init(store: StateStore = StateStore(url: StateStore.defaultURL())) {
+    /// Seconds between autosaves while the balance is moving.
+    static let autosaveInterval: TimeInterval = 15
+
+    init(store: StateStore? = nil, logger: AppLogger = .shared) {
+        let store = store ?? StateStore(url: StateStore.defaultURL(), logger: logger)
         self.store = store
+        self.log = logger
         let start = Date()
         self.state = store.load(now: start)
         self.now = start
+        logger.info(
+            "model init: store=\(store.url.path) active=\(state.active.name) (\(state.active.id)) tasks=\(state.tasks.count)",
+            category: "model")
+        let leftRunning = state.active.name
+        if state.recoverAfterRestart(now: start) {
+            logger.info(
+                "recovered: stopped \(leftRunning) left running at last save", category: "model")
+            persist()
+        }
         updateTicker()
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopAndSave(reason: "app quit") }
+        }
+        // AppKit's notification is used instead of SwiftUI's `onDisappear`: SwiftUI keeps a
+        // `Window` scene's view alive after the red close button, so `onDisappear` never fires.
+        // Sheets and panels are ignored so only closing the main window stops the timer.
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            // The block runs on the main queue; the object never leaves the main actor.
+            nonisolated(unsafe) let object = note.object
+            MainActor.assumeIsolated {
+                guard let window = object as? NSWindow,
+                    window.sheetParent == nil,
+                    !(window is NSPanel),
+                    window.title == ProductivityTimerApp.mainWindowTitle
+                else { return }
+                self?.stopAndSave(reason: "window closed")
+            }
+        }
     }
 
     var balance: Double { state.balance(at: now) }
@@ -26,23 +67,33 @@ final class AppModel {
     // MARK: Actions
 
     func select(id: UUID) {
-        mutate { state, now in try state.activate(id, at: now) }
+        mutate("select") { state, now in
+            try state.activate(id, at: now)
+        } describe: { "selected activity \($0.active.name) (\($0.active.id))" }
     }
 
     func toggleCountdown() {
-        mutate { state, now in state.toggleCountdown(at: now) }
+        mutate("toggleCountdown") { state, now in
+            state.toggleCountdown(at: now)
+        } describe: { "toggled countdown; active=\($0.active.name) (\($0.active.id))" }
     }
 
     /// Returns a user-facing error message, or nil on success.
     func addTask(name: String, ratioText: String) -> String? {
         guard let ratio = RatioFormat.parse(ratioText) else {
+            log.warning("addTask rejected: \(AppModel.ratioHint) (input \"\(ratioText)\")", category: "model")
             return AppModel.ratioHint
         }
-        return message(for: mutate { state, _ in try state.addTask(name: name, ratio: ratio) })
+        return message(for: mutate("addTask") { state, _ in
+            try state.addTask(name: name, ratio: ratio)
+        } describe: { _ in "added task \"\(name)\" ratio=\(ratio)" })
     }
 
     func deleteTask(id: UUID) {
-        if let error = mutate({ state, now in try state.deleteTask(id, at: now) }) {
+        let name = state.tasks.first { $0.id == id }?.name ?? "?"
+        if let error = mutate("deleteTask", { state, now in
+            try state.deleteTask(id, at: now)
+        }, describe: { _ in "deleted task \(name) (\(id))" }) {
             lastError = message(for: error) ?? "Could not delete task."
         }
     }
@@ -50,9 +101,13 @@ final class AppModel {
     /// Returns a user-facing error message, or nil on success.
     func setBalance(text: String) -> String? {
         guard let seconds = TimeFormat.parse(text) else {
-            return "Enter H:MM:SS, M:SS, or minutes."
+            let hint = "Enter H:MM:SS, M:SS, or minutes."
+            log.warning("setBalance rejected: \(hint) (input \"\(text)\")", category: "model")
+            return hint
         }
-        return message(for: mutate { state, now in try state.setBalance(seconds, at: now) })
+        return message(for: mutate("setBalance") { state, now in
+            try state.setBalance(seconds, at: now)
+        } describe: { _ in "balance set to \(seconds) seconds" })
     }
 
     static let ratioHint: String = {
@@ -64,27 +119,52 @@ final class AppModel {
 
     /// Applies a change with a single timestamp, then persists only if it succeeded.
     @discardableResult
-    private func mutate(_ change: (inout LedgerState, Date) throws -> Void) -> Error? {
+    private func mutate(
+        _ action: String,
+        _ change: (inout LedgerState, Date) throws -> Void,
+        describe: (LedgerState) -> String
+    ) -> Error? {
         let timestamp = Date()
         var next = state
         do {
             try change(&next, timestamp)
         } catch {
+            let text = message(for: error) ?? error.localizedDescription
+            log.warning("\(action) failed: \(text)", category: "model")
             return error
         }
         now = timestamp
         guard next != state else { return nil }
         state = next
+        log.info(describe(next), category: "model")
         persist()
         updateTicker()
         return nil
     }
 
-    private func persist() {
+    /// Stops a running activity, settles the balance and saves.
+    func stopAndSave(reason: String) {
+        let active = state.active
+        if active.id != Activity.noneID {
+            mutate("stop") { state, now in
+                state.stop(at: now)
+            } describe: { _ in "stopped \(active.name) (\(reason))" }
+        } else {
+            now = Date()
+            persist()
+            log.debug("stopAndSave (\(reason)): nothing running; state saved", category: "model")
+        }
+    }
+
+    /// Saves a copy stamped with `lastSeen`; the observed `state` is not mutated.
+    private func persist(at timestamp: Date = Date()) {
         do {
-            try store.save(state)
+            var copy = state
+            copy.lastSeen = timestamp
+            try store.save(copy)
             lastError = nil
         } catch {
+            log.error("persist failed: \(error.localizedDescription)", category: "model")
             lastError = "Could not save: \(error.localizedDescription)"
         }
     }
@@ -113,9 +193,26 @@ final class AppModel {
             timer.tolerance = 0.05
             RunLoop.main.add(timer, forMode: .common)
             ticker = timer
+            log.debug("ticker started", category: "model")
         } else if !moving, let timer = ticker {
             timer.invalidate()
             ticker = nil
+            log.debug("ticker stopped", category: "model")
+        }
+
+        if moving, autosaver == nil {
+            let timer = Timer(timeInterval: Self.autosaveInterval, repeats: true) { [weak self] timer in
+                guard let self else { return timer.invalidate() }
+                MainActor.assumeIsolated { self.persist() }
+            }
+            timer.tolerance = 1
+            RunLoop.main.add(timer, forMode: .common)
+            autosaver = timer
+            log.debug("autosaver started", category: "model")
+        } else if !moving, let timer = autosaver {
+            timer.invalidate()
+            autosaver = nil
+            log.debug("autosaver stopped", category: "model")
         }
     }
 }

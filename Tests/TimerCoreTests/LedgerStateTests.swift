@@ -160,6 +160,73 @@ final class LedgerStateTests: XCTestCase {
         XCTAssertEqual(s.anchor, earlier)
     }
 
+    func testStopSettlesAndActivatesNone() throws {
+        var s = LedgerState(now: t0)
+        let task = try s.addTask(name: "Work", ratio: 0.5)
+        try s.activate(task.id, at: t0)
+        s.stop(at: t0.addingTimeInterval(200))
+        XCTAssertEqual(s.activeID, Activity.noneID)
+        XCTAssertEqual(s.anchorBalance, 100, accuracy: 1e-9)
+        XCTAssertEqual(s.anchor, t0.addingTimeInterval(200))
+        XCTAssertEqual(s.balance(at: t0.addingTimeInterval(5000)), 100, accuracy: 1e-9)
+    }
+
+    func testStopWhenNoneIsNoOp() {
+        var s = LedgerState(now: t0)
+        let before = s
+        s.stop(at: t0.addingTimeInterval(500))
+        XCTAssertEqual(s, before)
+    }
+
+    func testRecoverUsesLastSeen() throws {
+        var s = LedgerState(now: t0)
+        let task = try s.addTask(name: "Work", ratio: 0.5)
+        try s.activate(task.id, at: t0)
+        s.lastSeen = t0.addingTimeInterval(100)
+        XCTAssertTrue(s.recoverAfterRestart(now: t0.addingTimeInterval(10_000)))
+        XCTAssertEqual(s.activeID, Activity.noneID)
+        XCTAssertEqual(s.anchorBalance, 50)
+        XCTAssertEqual(s.balance(at: t0.addingTimeInterval(20_000)), 50)
+    }
+
+    func testRecoverWithoutLastSeenSettlesAtAnchor() throws {
+        var s = LedgerState(now: t0)
+        try s.setBalance(300, at: t0)
+        try s.activate(Activity.countdownID, at: t0)
+        XCTAssertNil(s.lastSeen)
+        XCTAssertTrue(s.recoverAfterRestart(now: t0.addingTimeInterval(10_000)))
+        XCTAssertEqual(s.activeID, Activity.noneID)
+        XCTAssertEqual(s.anchorBalance, 300)
+        XCTAssertEqual(s.anchor, t0)
+    }
+
+    func testRecoverClampsLastSeenToNow() throws {
+        var s = LedgerState(now: t0)
+        try s.activate(Activity.countdownID, at: t0)
+        s.lastSeen = t0.addingTimeInterval(5_000)
+        XCTAssertTrue(s.recoverAfterRestart(now: t0.addingTimeInterval(60)))
+        XCTAssertEqual(s.activeID, Activity.noneID)
+        XCTAssertEqual(s.anchorBalance, -60)
+    }
+
+    func testRecoverIgnoresLastSeenBeforeAnchor() throws {
+        var s = LedgerState(now: t0)
+        try s.activate(Activity.countdownID, at: t0.addingTimeInterval(1_000))
+        s.lastSeen = t0
+        XCTAssertTrue(s.recoverAfterRestart(now: t0.addingTimeInterval(9_000)))
+        XCTAssertEqual(s.activeID, Activity.noneID)
+        XCTAssertEqual(s.anchorBalance, 0)
+        XCTAssertEqual(s.anchor, t0.addingTimeInterval(1_000))
+    }
+
+    func testRecoverWhenNoneIsActiveChangesNothing() {
+        var s = LedgerState(now: t0)
+        s.lastSeen = t0.addingTimeInterval(10)
+        let before = s
+        XCTAssertFalse(s.recoverAfterRestart(now: t0.addingTimeInterval(1_000)))
+        XCTAssertEqual(s, before)
+    }
+
     func testBackwardsClock() throws {
         var s = LedgerState(now: t0)
         try s.activate(Activity.countdownID, at: t0)

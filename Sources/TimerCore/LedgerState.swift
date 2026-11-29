@@ -10,6 +10,9 @@ public struct LedgerState: Codable, Equatable, Sendable {
     public var anchor: Date
     public var activeID: UUID
     public var tasks: [Activity]
+    /// The last time the running app confirmed this state (written by autosave and
+    /// saves). Optional so state files written before this field existed still decode.
+    public var lastSeen: Date?
 
     public init(now: Date) {
         version = Self.currentVersion
@@ -17,6 +20,7 @@ public struct LedgerState: Codable, Equatable, Sendable {
         anchor = now
         activeID = Activity.noneID
         tasks = []
+        lastSeen = nil
     }
 
     /// Countdown first, then user tasks, then "none".
@@ -53,6 +57,27 @@ public struct LedgerState: Codable, Equatable, Sendable {
         if id == active.id { return }
         settle(at: now)
         activeID = id
+    }
+
+    /// Settles and switches to None. No-op when None is already active.
+    public mutating func stop(at now: Date) {
+        guard active.id != Activity.noneID else { return }
+        settle(at: now)
+        activeID = Activity.noneID
+    }
+
+    /// Call once after loading state at launch. If an activity was left running
+    /// (the app quit or crashed), it is settled only up to the last confirmed save
+    /// (`lastSeen`, clamped to `[anchor, now]`) and None becomes active. Time after
+    /// the last confirmed save is not credited because the app may have crashed then.
+    /// Returns true if a running activity was stopped.
+    @discardableResult
+    public mutating func recoverAfterRestart(now: Date) -> Bool {
+        guard active.id != Activity.noneID else { return false }
+        let end = min(now, max(anchor, lastSeen ?? anchor))
+        settle(at: end)
+        activeID = Activity.noneID
+        return true
     }
 
     public mutating func toggleCountdown(at now: Date) {

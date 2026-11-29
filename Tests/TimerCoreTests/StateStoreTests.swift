@@ -27,6 +27,33 @@ final class StateStoreTests: XCTestCase {
         XCTAssertEqual(loaded.activeID, task.id)
     }
 
+    func testLastSeenRoundTrip() throws {
+        let store = StateStore(url: dir.appendingPathComponent("state.json"))
+        var s = LedgerState(now: t0)
+        s.lastSeen = t0.addingTimeInterval(42)
+        try store.save(s)
+        let loaded = store.load(now: t0.addingTimeInterval(1_000))
+        XCTAssertEqual(loaded.lastSeen, t0.addingTimeInterval(42))
+        XCTAssertEqual(loaded, s)
+    }
+
+    func testLegacyFileWithoutLastSeenDecodes() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("state.json")
+        let json = """
+        {"version": 1, "anchorBalance": 75.5, "anchor": 1700000000, \
+        "activeID": "00000000-0000-0000-0000-000000000001", "tasks": []}
+        """
+        try Data(json.utf8).write(to: url)
+        let loaded = StateStore(url: url).load(now: t0.addingTimeInterval(5_000))
+        XCTAssertNil(loaded.lastSeen)
+        XCTAssertEqual(loaded.version, 1)
+        XCTAssertEqual(loaded.anchorBalance, 75.5)
+        XCTAssertEqual(loaded.anchor, t0)
+        XCTAssertEqual(loaded.activeID, Activity.countdownID)
+        XCTAssertTrue(loaded.tasks.isEmpty)
+    }
+
     func testMissingFile() {
         let store = StateStore(url: dir.appendingPathComponent("state.json"))
         XCTAssertEqual(store.load(now: t0), LedgerState(now: t0))

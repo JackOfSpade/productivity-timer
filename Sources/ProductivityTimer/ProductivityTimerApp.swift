@@ -6,6 +6,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched as a bare executable (`swift run`) rather than a bundle.
         NSApp.setActivationPolicy(.regular)
+        let log = AppLogger.shared
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+            as? String ?? "dev"
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let path = log.file?.url.path ?? "none"
+        log.info(
+            "app launched: version=\(version) os=\(os) pid=\(pid) log=\(path)",
+            category: "app")
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppLogger.shared.info("app terminating", category: "app")
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -16,12 +29,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct ProductivityTimerApp: App {
     static let mainWindowID = "main"
+    static let mainWindowTitle = "Productivity Timer"
 
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
 
     var body: some Scene {
-        Window("Productivity Timer", id: Self.mainWindowID) {
+        Window(Self.mainWindowTitle, id: Self.mainWindowID) {
             ContentView(model: model)
         }
         .windowResizability(.contentMinSize)
