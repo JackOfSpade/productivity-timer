@@ -6,9 +6,47 @@ public struct StateStore: Sendable {
     public let url: URL
     public let logger: AppLogger?
 
-    public init(url: URL, logger: AppLogger? = nil) {
+    /// Number of `<stem>.corrupt-<stamp>.<ext>` backups kept beside the state file.
+    public let maxCorruptBackups: Int
+
+    public init(url: URL, logger: AppLogger? = nil, maxCorruptBackups: Int = 5) {
         self.url = url
         self.logger = logger
+        self.maxCorruptBackups = max(0, maxCorruptBackups)
+    }
+
+    /// Removes all but the newest `maxCorruptBackups` files named
+    /// `<stem>.corrupt-<digits>.<ext>` in the state file's directory. Other files are untouched.
+    func pruneCorruptBackups() {
+        let fm = FileManager.default
+        let directory = url.deletingLastPathComponent()
+        let ext = url.pathExtension
+        let prefix = url.deletingPathExtension().lastPathComponent + ".corrupt-"
+        let suffix = ext.isEmpty ? "" : "." + ext
+        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
+        var backups: [(name: String, stamp: UInt64)] = []
+        for name in names {
+            guard name.hasPrefix(prefix), name.hasSuffix(suffix),
+                name.count > prefix.count + suffix.count
+            else { continue }
+            let digits = name.dropFirst(prefix.count).dropLast(suffix.count)
+            guard !digits.isEmpty, digits.allSatisfy({ $0 >= "0" && $0 <= "9" }) else { continue }
+            backups.append((name, UInt64(digits) ?? UInt64.max))
+        }
+        backups.sort { $0.stamp != $1.stamp ? $0.stamp > $1.stamp : $0.name < $1.name }
+        var removed = 0
+        for backup in backups.dropFirst(maxCorruptBackups) {
+            let target = directory.appendingPathComponent(backup.name)
+            do {
+                try fm.removeItem(at: target)
+                removed += 1
+            } catch {
+                continue
+            }
+        }
+        if removed > 0 {
+            logger?.info("pruned \(removed) old corrupt state backup(s)", category: "store")
+        }
     }
 
     public static func defaultURL() -> URL {
@@ -49,6 +87,7 @@ public struct StateStore: Sendable {
                 logger?.error(
                     "state file unreadable (\(error)); moved to \(backup.lastPathComponent)",
                     category: "store")
+                pruneCorruptBackups()
             } catch let moveError {
                 logger?.error(
                     "state file unreadable (\(error)); backup \(backup.lastPathComponent) failed",

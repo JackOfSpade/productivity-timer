@@ -103,6 +103,57 @@ final class StateStoreTests: XCTestCase {
         XCTAssertEqual(s.activeID, good.id)
     }
 
+    private func names(in directory: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+    }
+
+    func testPruneKeepsNewestBackupsAndLeavesUnrelatedFiles() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let files = [
+            "state.corrupt-100.json", "state.corrupt-200.json", "state.corrupt-300.json",
+            "state.corrupt-abc.json", "other.json",
+        ]
+        for file in files {
+            try Data(file.utf8).write(to: dir.appendingPathComponent(file))
+        }
+        let store = StateStore(url: dir.appendingPathComponent("state.json"), maxCorruptBackups: 2)
+        XCTAssertEqual(store.maxCorruptBackups, 2)
+        store.pruneCorruptBackups()
+        XCTAssertEqual(
+            try names(in: dir),
+            ["other.json", "state.corrupt-200.json", "state.corrupt-300.json",
+             "state.corrupt-abc.json"])
+    }
+
+    func testPruneOrdersByNumericStampNotByName() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for file in ["state.corrupt-9.json", "state.corrupt-10.json", "state.corrupt-100.json"] {
+            try Data(file.utf8).write(to: dir.appendingPathComponent(file))
+        }
+        let store = StateStore(url: dir.appendingPathComponent("state.json"), maxCorruptBackups: 1)
+        store.pruneCorruptBackups()
+        XCTAssertEqual(try names(in: dir), ["state.corrupt-100.json"])
+    }
+
+    func testNegativeMaxCorruptBackupsIsClampedToZero() throws {
+        let store = StateStore(url: dir.appendingPathComponent("state.json"), maxCorruptBackups: -3)
+        XCTAssertEqual(store.maxCorruptBackups, 0)
+        XCTAssertEqual(StateStore(url: store.url).maxCorruptBackups, 5)
+    }
+
+    func testLoadPrunesOlderBackupAfterMovingCorruptFile() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let older = dir.appendingPathComponent("state.corrupt-100.json")
+        try Data("old".utf8).write(to: older)
+        let url = dir.appendingPathComponent("state.json")
+        try Data("not json {".utf8).write(to: url)
+        let store = StateStore(url: url, maxCorruptBackups: 1)
+        _ = store.load(now: t0)
+        XCTAssertEqual(try names(in: dir), ["state.corrupt-1700000000.json"])
+        let backup = dir.appendingPathComponent("state.corrupt-1700000000.json")
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "not json {")
+    }
+
     func testDefaultURL() {
         let url = StateStore.defaultURL()
         XCTAssertEqual(url.lastPathComponent, "state.json")

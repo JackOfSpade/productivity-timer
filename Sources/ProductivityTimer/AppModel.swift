@@ -17,6 +17,8 @@ final class AppModel {
     @ObservationIgnored private var autosaver: Timer?
     @ObservationIgnored private var terminateObserver: NSObjectProtocol?
     @ObservationIgnored private var windowCloseObserver: NSObjectProtocol?
+    @ObservationIgnored private var sleepObserver: NSObjectProtocol?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
 
     /// Seconds between autosaves while the balance is moving.
     static let autosaveInterval: TimeInterval = 15
@@ -60,6 +62,33 @@ final class AppModel {
                 self?.stopAndSave(reason: "window closed")
             }
         }
+        // Balance accrual during sleep is intended; these observers only log it.
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.log.info(
+                    "system will sleep; active=\(self.state.active.name) (\(self.state.active.id)) balance=\(self.balanceDescription)",
+                    category: "model")
+                self.persist()
+            }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.now = Date()
+                self.log.info(
+                    "system did wake; active=\(self.state.active.name) balance=\(self.balanceDescription)",
+                    category: "model")
+            }
+        }
+    }
+
+    private var balanceDescription: String {
+        String(format: "%.1f", balance)
     }
 
     var balance: Double { state.balance(at: now) }
@@ -86,7 +115,10 @@ final class AppModel {
         }
         return message(for: mutate("addTask") { state, _ in
             try state.addTask(name: name, ratio: ratio)
-        } describe: { _ in "added task \"\(name)\" ratio=\(ratio)" })
+        } describe: { next in
+            let id = next.tasks.last.map { "\($0.id)" } ?? "?"
+            return "added task \"\(name)\" (\(id)) ratio=\(ratio)"
+        })
     }
 
     func deleteTask(id: UUID) {

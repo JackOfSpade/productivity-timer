@@ -130,6 +130,8 @@ public final class AppLogger: @unchecked Sendable {
     public let mirrorToOSLog: Bool
     private let clock: @Sendable () -> Date
     private let lock = NSLock()
+    /// Shared by every log line; only used while holding `lock`.
+    private let formatter: ISO8601DateFormatter
 
     public init(
         file: RotatingLogFile?,
@@ -141,6 +143,9 @@ public final class AppLogger: @unchecked Sendable {
         self.minimumLevel = minimumLevel
         self.mirrorToOSLog = mirrorToOSLog
         self.clock = clock
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        self.formatter = formatter
     }
 
     public func debug(_ message: @autoclosure () -> String, category: String = "app") {
@@ -186,8 +191,6 @@ public final class AppLogger: @unchecked Sendable {
     private func timestamp(_ date: Date) -> String {
         lock.lock()
         defer { lock.unlock() }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
     }
 
