@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TimerCore
 
@@ -7,10 +8,11 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            header
-            TaskGrid(model: model)
+            GeometryReader { geo in
+                content(width: geo.size.width, height: geo.size.height)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             AddTaskForm(model: model)
-            TaskRow(model: model, activity: .none)
             if let err = model.lastError {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
@@ -22,19 +24,111 @@ struct ContentView: View {
         }
     }
 
-    private var header: some View {
+    private static let spacing: Double = 8
+    private static let minSide: Double = 72
+    private static let minFont: Double = 10
+    private static let bannerVPad: Double = 12
+    private static let bannerLineSpacing: Double = 4
+    private static let pencilWidth: Double = 44
+    private static let bannerHPad: Double = 12
+    private static let worstTimer = "-88:88:88"
+
+    private func bannerHeight(_ s: Double) -> Double {
+        TextMeasure.lineHeight(size: s, monospacedDigits: false) * 2
+            + Self.bannerLineSpacing + 2 * Self.bannerVPad
+    }
+
+    private func tileInset(_ side: Double) -> Double { max(12, side * 0.1) }
+
+    private func bannerFits(_ s: Double, width: Double) -> Bool {
+        let avail = width - Self.spacing - Self.pencilWidth - 2 * Self.bannerHPad
+        guard avail > 0 else { return false }
+        return TextMeasure.width("Free time", size: s, monospacedDigits: false) <= avail
+            && TextMeasure.width(Self.worstTimer, size: s, monospacedDigits: true) <= avail
+    }
+
+    private func tilesFit(_ s: Double, names: [String], ratios: [String], side: Double) -> Bool {
+        let inset = tileInset(side)
+        let innerW = side - 2 * inset
+        let innerH = side - 2 * inset
+        guard innerW > 0, innerH > 0 else { return false }
+        let ratioSize = s * 0.6
+        let ratioH = TextMeasure.lineHeight(size: ratioSize, monospacedDigits: true)
+        for (name, ratio) in zip(names, ratios) {
+            if TextMeasure.widestWord(name, size: s) > innerW { return false }
+            let nameH = TextMeasure.wrappedHeight(name, size: s, width: innerW)
+            if nameH + 4 + ratioH > innerH { return false }
+            // Ratio text plus the inline play icon (worst case).
+            let ratioW = TextMeasure.width(ratio, size: ratioSize, monospacedDigits: true) + ratioSize * 1.2 + 4
+            if ratioW > innerW { return false }
+        }
+        return true
+    }
+
+    private func layoutFits(_ s: Double, width: Double, height: Double, tiles: [Activity]) -> Bool {
+        guard bannerFits(s, width: width) else { return false }
+        let gridH = height - bannerHeight(s) - 12
+        let fit = GridFit.bestFit(count: tiles.count, width: width, height: gridH, spacing: Self.spacing)
+        guard fit.side > 0 else { return false }
+        return tilesFit(
+            s,
+            names: tiles.map(\.name),
+            ratios: tiles.map { RatioFormat.format($0.ratio) },
+            side: fit.side
+        )
+    }
+
+    @ViewBuilder
+    private func content(width: Double, height: Double) -> some View {
+        let tiles = model.state.tasks + [Activity.none]
+        let found = FontFit.largest(min: Self.minFont, max: 400) { s in
+            layoutFits(s, width: width, height: height, tiles: tiles)
+        }
+        let allFit = layoutFits(found, width: width, height: height, tiles: tiles)
+        let s = allFit ? found : Self.minFont
+        let gridH = max(0, height - bannerHeight(s) - 12)
+        let fit = GridFit.bestFit(count: tiles.count, width: width, height: gridH, spacing: Self.spacing)
+        VStack(spacing: 12) {
+            header(fontSize: s)
+            if fit.side >= Self.minSide {
+                tileGrid(tiles, columns: fit.columns, side: fit.side, fontSize: s)
+                    .frame(width: width, height: gridH)
+            } else {
+                let columns = max(1, Int((width + Self.spacing) / (Self.minSide + Self.spacing)))
+                ScrollView {
+                    tileGrid(tiles, columns: columns, side: Self.minSide, fontSize: s)
+                        .frame(maxWidth: .infinity)
+                }
+                .frame(width: width, height: gridH)
+            }
+        }
+    }
+
+    private func tileGrid(_ tiles: [Activity], columns: Int, side: Double, fontSize: Double) -> some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.fixed(side), spacing: Self.spacing), count: columns),
+            spacing: Self.spacing
+        ) {
+            ForEach(tiles) { tile in
+                TaskTile(model: model, activity: tile, fontSize: fontSize, inset: tileInset(side))
+                    .frame(width: side, height: side)
+            }
+        }
+    }
+
+    private func header(fontSize s: Double) -> some View {
         let isActive = model.state.active.kind == .countdown
         return HStack(spacing: 8) {
             Button(action: model.toggleCountdown) {
-                VStack(spacing: 4) {
-                    Text("Free time").font(.headline)
+                VStack(spacing: Self.bannerLineSpacing) {
+                    Text("Free time")
+                        .font(.system(size: s, weight: .bold))
+                        .lineLimit(1)
                     BalanceText(model: model)
-                        .font(.system(size: 56, weight: .bold))
-                        .minimumScaleFactor(0.5)
+                        .font(.system(size: s, weight: .bold))
                         .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .buttonStyle(ActivityButtonStyle(isActive: isActive, cornerRadius: 16))
             .accessibilityValue(isActive ? "active" : "inactive")
@@ -47,6 +141,46 @@ struct ContentView: View {
             .help("Set balance")
             .accessibilityLabel("Set balance")
         }
+        .frame(height: bannerHeight(s))
+    }
+}
+
+/// AppKit text measurement used to pick the shared font size.
+enum TextMeasure {
+    private static func font(_ size: Double, monospacedDigits: Bool) -> NSFont {
+        monospacedDigits
+            ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: .bold)
+            : NSFont.systemFont(ofSize: size, weight: .bold)
+    }
+
+    private static func bounds(_ text: String, size: Double, monospacedDigits: Bool, width: Double) -> CGSize {
+        let str = NSAttributedString(
+            string: text,
+            attributes: [.font: font(size, monospacedDigits: monospacedDigits)]
+        )
+        let rect = str.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        return CGSize(width: ceil(rect.width), height: ceil(rect.height))
+    }
+
+    static func lineHeight(size: Double, monospacedDigits: Bool) -> Double {
+        bounds("Ag8", size: size, monospacedDigits: monospacedDigits, width: .greatestFiniteMagnitude).height
+    }
+
+    static func width(_ text: String, size: Double, monospacedDigits: Bool) -> Double {
+        bounds(text, size: size, monospacedDigits: monospacedDigits, width: .greatestFiniteMagnitude).width
+    }
+
+    static func widestWord(_ text: String, size: Double) -> Double {
+        text.split(whereSeparator: { $0.isWhitespace })
+            .map { width(String($0), size: size, monospacedDigits: false) }
+            .max() ?? 0
+    }
+
+    static func wrappedHeight(_ text: String, size: Double, width: Double) -> Double {
+        bounds(text, size: size, monospacedDigits: false, width: width).height
     }
 }
 
@@ -121,119 +255,71 @@ struct AddTaskForm: View {
     }
 }
 
-struct TaskGrid: View {
-    let model: AppModel
-    private let spacing: Double = 8
-    private let minSide: Double = 72
-
-    var body: some View {
-        GeometryReader { geo in
-            let tasks = model.state.tasks
-            let fit = GridFit.bestFit(count: tasks.count, width: geo.size.width, height: geo.size.height, spacing: spacing)
-            if tasks.isEmpty {
-                Text("No tasks")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if fit.side >= minSide {
-                grid(tasks, columns: fit.columns, side: fit.side)
-                    .frame(width: geo.size.width, height: geo.size.height)
-            } else {
-                let columns = max(1, Int((geo.size.width + spacing) / (minSide + spacing)))
-                ScrollView {
-                    grid(tasks, columns: columns, side: minSide)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func grid(_ tasks: [Activity], columns: Int, side: Double) -> some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.fixed(side), spacing: spacing), count: columns),
-            spacing: spacing
-        ) {
-            ForEach(tasks) { task in
-                TaskTile(model: model, activity: task)
-                    .frame(width: side, height: side)
-            }
-        }
-    }
-}
-
 struct TaskTile: View {
     let model: AppModel
     let activity: Activity
+    let fontSize: Double
+    let inset: Double
     @State private var confirmDelete = false
+
+    private var isDeletable: Bool { activity.id != Activity.none.id }
 
     var body: some View {
         let isActive = model.state.activeID == activity.id
-        Button {
+        let tile = Button {
             model.select(id: activity.id)
         } label: {
             VStack(spacing: 4) {
                 Text(activity.name)
-                    .font(.headline)
+                    .font(.system(size: fontSize, weight: .bold))
                     .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.5)
-                Text(RatioFormat.format(activity.ratio))
-                    .font(.subheadline)
-                    .monospacedDigit()
-                if isActive {
-                    Image(systemName: "play.fill")
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 4) {
+                    Text(RatioFormat.format(activity.ratio))
+                        .font(.system(size: fontSize * 0.6))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                    if isActive {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: fontSize * 0.6))
+                    }
                 }
             }
-            .padding(10)
+            .padding(inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .buttonStyle(ActivityButtonStyle(isActive: isActive, cornerRadius: 14))
         .accessibilityValue(isActive ? "active" : "inactive")
-        .overlay(alignment: .topTrailing) {
-            Button {
-                confirmDelete = true
-            } label: {
-                Image(systemName: "trash").foregroundStyle(.white.opacity(0.85))
-            }
-            .buttonStyle(.plain)
-            .padding(6)
-            .accessibilityLabel("Delete \(activity.name)")
-        }
-        .contextMenu {
-            Button("Delete", role: .destructive) { confirmDelete = true }
-        }
-        .confirmationDialog("Delete \(activity.name)?", isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) {
-                model.deleteTask(id: activity.id)
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-    }
-}
 
-struct TaskRow: View {
-    let model: AppModel
-    let activity: Activity
-
-    var body: some View {
-        let isActive = model.state.activeID == activity.id
-        HStack(spacing: 8) {
-            Button {
-                model.select(id: activity.id)
-            } label: {
-                HStack {
-                    Text(activity.name)
-                    Spacer()
-                    Text(RatioFormat.format(activity.ratio)).monospacedDigit()
-                    if isActive {
-                        Image(systemName: "play.fill")
-                    }
+        if isDeletable {
+            ZStack(alignment: .topTrailing) {
+                tile
+                Button {
+                    confirmDelete = true
+                } label: {
+                    Image(systemName: "trash")
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
+                .padding(4)
+                .zIndex(1)
+                .accessibilityLabel("Delete \(activity.name)")
+                .help("Delete \(activity.name)")
             }
-            .buttonStyle(ActivityButtonStyle(isActive: isActive))
-            .accessibilityValue(isActive ? "active" : "inactive")
+                .contextMenu {
+                    Button("Delete", role: .destructive) { confirmDelete = true }
+                }
+                .confirmationDialog("Delete \(activity.name)?", isPresented: $confirmDelete) {
+                    Button("Delete", role: .destructive) {
+                        model.deleteTask(id: activity.id)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
+        } else {
+            tile
         }
     }
 }
