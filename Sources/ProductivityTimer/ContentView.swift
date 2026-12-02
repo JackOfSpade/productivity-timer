@@ -5,6 +5,7 @@ import TimerCore
 struct ContentView: View {
     let model: AppModel
     @State private var showingBalanceSheet = false
+    @State private var pendingDelete: Activity?
 
     var body: some View {
         VStack(spacing: 12) {
@@ -21,6 +22,21 @@ struct ContentView: View {
         .frame(minWidth: 360, minHeight: 420)
         .sheet(isPresented: $showingBalanceSheet) {
             BalanceSheet(model: model, isPresented: $showingBalanceSheet)
+        }
+        .confirmationDialog(
+            pendingDelete.map { "Delete \($0.name)?" } ?? "Delete task?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { task in
+            Button("Delete", role: .destructive) {
+                model.deleteTask(id: task.id)
+                pendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
         }
     }
 
@@ -110,7 +126,13 @@ struct ContentView: View {
             spacing: Self.spacing
         ) {
             ForEach(tiles) { tile in
-                TaskTile(model: model, activity: tile, fontSize: fontSize, inset: tileInset(side))
+                TaskTile(
+                    model: model,
+                    activity: tile,
+                    fontSize: fontSize,
+                    inset: tileInset(side),
+                    onDelete: { pendingDelete = tile }
+                )
                     .frame(width: side, height: side)
             }
         }
@@ -260,7 +282,7 @@ struct TaskTile: View {
     let activity: Activity
     let fontSize: Double
     let inset: Double
-    @State private var confirmDelete = false
+    let onDelete: () -> Void
 
     private var isDeletable: Bool { activity.id != Activity.none.id }
 
@@ -296,7 +318,7 @@ struct TaskTile: View {
             ZStack(alignment: .topTrailing) {
                 tile
                 Button {
-                    confirmDelete = true
+                    onDelete()
                 } label: {
                     Image(systemName: "trash")
                         .foregroundStyle(.white.opacity(0.85))
@@ -310,13 +332,7 @@ struct TaskTile: View {
                 .help("Delete \(activity.name)")
             }
                 .contextMenu {
-                    Button("Delete", role: .destructive) { confirmDelete = true }
-                }
-                .confirmationDialog("Delete \(activity.name)?", isPresented: $confirmDelete) {
-                    Button("Delete", role: .destructive) {
-                        model.deleteTask(id: activity.id)
-                    }
-                    Button("Cancel", role: .cancel) {}
+                    Button("Delete", role: .destructive) { onDelete() }
                 }
         } else {
             tile
