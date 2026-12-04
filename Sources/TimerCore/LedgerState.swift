@@ -155,9 +155,12 @@ public struct LedgerState: Codable, Equatable, Sendable {
         guard seconds.isFinite else { throw LedgerError.invalidBalance }
         settle(at: now)
         let delta = seconds - anchorBalance
-        guard delta != 0 else { return }
-        adjustments.append(BalanceAdjustment(at: max(anchor, now), delta: delta))
-        normalizeHistory(mergeIntoRunning: false)
+        if delta != 0 {
+            adjustments.append(BalanceAdjustment(at: max(anchor, now), delta: delta))
+        }
+        // The adjustment is a point event: undo the split settle made so the running
+        // activity stays one segment.
+        normalizeHistory()
     }
 
     /// Repairs state loaded from disk: drops invalid or duplicate tasks, resets a
@@ -214,31 +217,31 @@ extension LedgerState {
         history + [HistorySegment(start: anchor, end: max(anchor, now), activity: active)]
     }
 
-    /// Segments and adjustments in time order, each with the balance after it.
-    public func historyRows(at now: Date) -> [HistoryRow] {
+    /// Segments in time order, each with the manual changes made during it and the
+    /// balance after it. An adjustment on a boundary belongs to the earlier segment.
+    public func historyEntries(at now: Date) -> [HistoryEntry] {
         let segments = timeline(at: now)
         let adjusts = adjustments.sorted { $0.at < $1.at }
-        var rows: [HistoryRow] = []
+        var entries: [HistoryEntry] = []
         var balance = historyBase
         var j = 0
         for (i, seg) in segments.enumerated() {
-            // Adjustments made before this segment started come first.
-            while j < adjusts.count, adjusts[j].at < seg.start {
-                balance += adjusts[j].delta
-                rows.append(.adjustment(adjusts[j], balanceAfter: balance))
-                j += 1
-            }
             let isOpen = i == segments.count - 1
-            balance += seg.delta
-            rows.append(.segment(seg, isOpen: isOpen, balanceAfter: balance))
-            // Adjustments made during the segment are listed right after it.
+            let rate = seg.activity.rate
+            var inside: [HistoryEntry.Adjustment] = []
+            var applied = 0.0
             while j < adjusts.count, isOpen || adjusts[j].at <= seg.end {
-                balance += adjusts[j].delta
-                rows.append(.adjustment(adjusts[j], balanceAfter: balance))
+                let a = adjusts[j]
+                applied += a.delta
+                let elapsed = min(max(0, a.at.timeIntervalSince(seg.start)), seg.duration)
+                inside.append(.init(adjustment: a, balanceAfter: balance + rate * elapsed + applied))
                 j += 1
             }
+            balance += seg.delta + applied
+            entries.append(HistoryEntry(
+                segment: seg, isOpen: isOpen, balanceAfter: balance, adjustments: inside))
         }
-        return rows
+        return entries
     }
 
     /// Changes the activity of the segment starting at `start`. Changing the running

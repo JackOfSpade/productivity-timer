@@ -36,22 +36,22 @@ public struct BalanceAdjustment: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// One line of the history list, with the balance after it.
-public enum HistoryRow: Equatable, Sendable, Identifiable {
-    /// `isOpen` marks the running segment, which ends at "now".
-    case segment(HistorySegment, isOpen: Bool, balanceAfter: Double)
-    case adjustment(BalanceAdjustment, balanceAfter: Double)
-
-    public var id: String {
-        switch self {
-        case .segment(let s, _, _): return "s\(s.start.timeIntervalSince1970)"
-        case .adjustment(let a, _): return "a\(a.id)"
-        }
+/// A segment as listed in history, with the manual balance changes made during it.
+public struct HistoryEntry: Equatable, Sendable, Identifiable {
+    public struct Adjustment: Equatable, Sendable, Identifiable {
+        public let adjustment: BalanceAdjustment
+        /// Balance right after this change was made.
+        public let balanceAfter: Double
+        public var id: UUID { adjustment.id }
     }
 
-    public var balanceAfter: Double {
-        switch self {
-        case .segment(_, _, let b), .adjustment(_, let b): return b
-        }
-    }
+    public let segment: HistorySegment
+    /// The running segment, which ends at "now".
+    public let isOpen: Bool
+    /// Balance at the end of the segment, including its adjustments.
+    public let balanceAfter: Double
+    /// In time order.
+    public let adjustments: [Adjustment]
+
+    public var id: Date { segment.start }
 }

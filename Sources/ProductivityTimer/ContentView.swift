@@ -4,8 +4,11 @@ import TimerCore
 
 struct ContentView: View {
     let model: AppModel
-    @State private var showingBalanceSheet = false
     @State private var showingHistory = false
+    @State private var editingBalance = false
+    @State private var balanceText = ""
+    @State private var balanceError: String?
+    @FocusState private var balanceFieldFocused: Bool
     @State private var pendingDelete: Activity?
 
     var body: some View {
@@ -14,19 +17,16 @@ struct ContentView: View {
                 content(width: geo.size.width, height: geo.size.height)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            AddTaskForm(model: model)
-            if let err = model.lastError {
+            if !showingHistory {
+                AddTaskForm(model: model)
+            }
+            if let err = balanceError ?? model.lastError {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
         }
         .padding()
-        .frame(minWidth: 360, minHeight: 420)
-        .sheet(isPresented: $showingBalanceSheet) {
-            BalanceSheet(model: model, isPresented: $showingBalanceSheet)
-        }
-        .sheet(isPresented: $showingHistory) {
-            HistorySheet(model: model, isPresented: $showingHistory)
-        }
+        // History rows need more width than the tile grid.
+        .frame(minWidth: showingHistory ? 700 : 360, minHeight: 420)
         .confirmationDialog(
             pendingDelete.map { "Delete \($0.name)?" } ?? "Delete task?",
             isPresented: Binding(
@@ -98,19 +98,27 @@ struct ContentView: View {
         )
     }
 
+    /// Height of the add-task form plus spacing; reserved while history hides the form
+    /// so the banner keeps its size.
+    private static let formReserve: Double = 34
+
     @ViewBuilder
     private func content(width: Double, height: Double) -> some View {
         let tiles = model.state.tasks + [Activity.none]
+        let fitHeight = showingHistory ? height - Self.formReserve : height
         let found = FontFit.largest(min: Self.minFont, max: 400) { s in
-            layoutFits(s, width: width, height: height, tiles: tiles)
+            layoutFits(s, width: width, height: fitHeight, tiles: tiles)
         }
-        let allFit = layoutFits(found, width: width, height: height, tiles: tiles)
+        let allFit = layoutFits(found, width: width, height: fitHeight, tiles: tiles)
         let s = allFit ? found : Self.minFont
         let gridH = max(0, height - bannerHeight(s) - 12)
         let fit = GridFit.bestFit(count: tiles.count, width: width, height: gridH, spacing: Self.spacing)
         VStack(spacing: 12) {
             header(fontSize: s)
-            if fit.side >= Self.minSide {
+            if showingHistory {
+                HistoryPanel(model: model) { showingHistory = false }
+                    .frame(width: width, height: gridH)
+            } else if fit.side >= Self.minSide {
                 tileGrid(tiles, columns: fit.columns, side: fit.side, fontSize: s)
                     .frame(width: width, height: gridH)
             } else {
@@ -145,38 +153,105 @@ struct ContentView: View {
     private func header(fontSize s: Double) -> some View {
         let isActive = model.state.active.kind == .countdown
         return HStack(spacing: 8) {
-            Button(action: model.toggleCountdown) {
-                VStack(spacing: Self.bannerLineSpacing) {
-                    Text("Free time")
-                        .font(.system(size: s, weight: .bold))
-                        .lineLimit(1)
-                    BalanceText(model: model)
-                        .font(.system(size: s, weight: .bold))
-                        .lineLimit(1)
+            if editingBalance {
+                balanceEditor(fontSize: s, isActive: isActive)
+            } else {
+                Button(action: model.toggleCountdown) {
+                    VStack(spacing: Self.bannerLineSpacing) {
+                        Text("Free time")
+                            .font(.system(size: s, weight: .bold))
+                            .lineLimit(1)
+                        BalanceText(model: model)
+                            .font(.system(size: s, weight: .bold))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .buttonStyle(ActivityButtonStyle(isActive: isActive, cornerRadius: 16))
+                .accessibilityValue(isActive ? "active" : "inactive")
             }
-            .buttonStyle(ActivityButtonStyle(isActive: isActive, cornerRadius: 16))
-            .accessibilityValue(isActive ? "active" : "inactive")
 
             VStack(spacing: 6) {
-                Button {
-                    showingBalanceSheet = true
-                } label: {
-                    Image(systemName: "pencil")
+                if editingBalance {
+                    Button(action: saveBalance) {
+                        Image(systemName: "checkmark")
+                    }
+                    .help("Save balance (Return)")
+                    .accessibilityLabel("Save balance")
+                    Button(action: cancelBalanceEdit) {
+                        Image(systemName: "xmark")
+                    }
+                    .help("Cancel (Esc)")
+                    .accessibilityLabel("Cancel balance edit")
+                } else {
+                    Button(action: startBalanceEdit) {
+                        Image(systemName: "pencil")
+                    }
+                    .help("Edit balance")
+                    .accessibilityLabel("Edit balance")
+                    Button {
+                        showingHistory.toggle()
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(showingHistory ? Color.accentColor : Color.primary)
+                    }
+                    .help(showingHistory ? "Close history" : "History")
+                    .accessibilityLabel(showingHistory ? "Close history" : "History")
                 }
-                .help("Set balance")
-                .accessibilityLabel("Set balance")
-                Button {
-                    showingHistory = true
-                } label: {
-                    Image(systemName: "clock.arrow.circlepath")
-                }
-                .help("History")
-                .accessibilityLabel("History")
             }
+            .frame(width: Self.pencilWidth)
         }
         .frame(height: bannerHeight(s))
+    }
+
+    /// The banner with its timer turned into a text field.
+    private func balanceEditor(fontSize s: Double, isActive: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16)
+        return VStack(spacing: Self.bannerLineSpacing) {
+            Text("Free time")
+                .font(.system(size: s, weight: .bold))
+                .lineLimit(1)
+            TextField("H:MM:SS", text: $balanceText)
+                .textFieldStyle(.plain)
+                .font(.system(size: s, weight: .bold))
+                .monospacedDigit()
+                .multilineTextAlignment(.center)
+                .focused($balanceFieldFocused)
+                // Focus once the field is in the window.
+                .onAppear { DispatchQueue.main.async { balanceFieldFocused = true } }
+                .onSubmit(saveBalance)
+                .onExitCommand(perform: cancelBalanceEdit)
+                .onChange(of: balanceText) { balanceError = nil }
+                .accessibilityLabel("Balance")
+                .help("H:MM:SS, M:SS, or minutes. Prefix - for negative.")
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(shape.fill(isActive ? Color.activeGreen : Color.inactiveRed))
+        .overlay(shape.strokeBorder(.white.opacity(0.9), lineWidth: 3))
+    }
+
+    private func startBalanceEdit() {
+        balanceText = TimeFormat.format(model.balance)
+        balanceError = nil
+        editingBalance = true
+        balanceFieldFocused = true
+    }
+
+    private func saveBalance() {
+        guard editingBalance else { return }
+        if let err = model.setBalance(text: balanceText) {
+            balanceError = err
+            balanceFieldFocused = true
+        } else {
+            editingBalance = false
+            balanceError = nil
+        }
+    }
+
+    private func cancelBalanceEdit() {
+        editingBalance = false
+        balanceError = nil
     }
 }
 
@@ -349,47 +424,6 @@ struct TaskTile: View {
                 }
         } else {
             tile
-        }
-    }
-}
-
-struct BalanceSheet: View {
-    let model: AppModel
-    @Binding var isPresented: Bool
-    @State private var text = ""
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Set free time balance").font(.headline)
-            TextField("Balance", text: $text)
-                .onSubmit(save)
-            Text("Format: H:MM:SS, M:SS, or minutes. Prefix - for negative.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if let error {
-                Text(error).font(.caption).foregroundStyle(.red)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { isPresented = false }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save", action: save)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding()
-        .frame(width: 340)
-        .onAppear { text = TimeFormat.format(model.balance) }
-    }
-
-    private func save() {
-        // Return can fire both onSubmit and the default button; save only once.
-        guard isPresented else { return }
-        if let err = model.setBalance(text: text) {
-            error = err
-        } else {
-            isPresented = false
         }
     }
 }

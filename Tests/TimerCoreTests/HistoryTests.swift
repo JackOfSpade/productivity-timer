@@ -108,16 +108,43 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(s.balance(at: at(180)), (60 + 7.5 + 3.75) * 60, accuracy: 1e-9)
     }
 
-    func testHistoryRowsRunningBalance() throws {
-        var (s, _, _, _) = try makeState()
+    func testHistoryEntriesAttachAdjustmentsToTheirSegment() throws {
+        var (s, _, study, _) = try makeState()
         try s.setBalance(1000, at: at(180))
-        let rows = s.historyRows(at: at(240))
-        XCTAssertEqual(rows.count, 4)  // workout, study, adjustment, study (running)
-        XCTAssertEqual(rows[0].balanceAfter, 3600, accuracy: 1e-9)
-        XCTAssertEqual(rows[1].balanceAfter, 3600 + 900, accuracy: 1e-9)
-        XCTAssertEqual(rows[2].balanceAfter, 1000, accuracy: 1e-9)
-        XCTAssertEqual(rows[3].balanceAfter, s.balance(at: at(240)), accuracy: 1e-9)
-        if case .segment(_, let isOpen, _) = rows[3] { XCTAssertTrue(isOpen) } else { XCTFail() }
+        let entries = s.historyEntries(at: at(240))
+        // Setting the balance does not split the running Study segment.
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries[1].segment.activity, study)
+        XCTAssertEqual(entries[1].segment.start, at(120))
+        XCTAssertTrue(entries[1].isOpen)
+        XCTAssertEqual(entries[0].balanceAfter, 3600, accuracy: 1e-9)
+        XCTAssertTrue(entries[0].adjustments.isEmpty)
+        // The adjustment sits inside Study, with the balance at that moment.
+        XCTAssertEqual(entries[1].adjustments.count, 1)
+        XCTAssertEqual(entries[1].adjustments[0].balanceAfter, 1000, accuracy: 1e-9)
+        XCTAssertEqual(entries[1].balanceAfter, 1000 + 15 * 60, accuracy: 1e-9)
+        XCTAssertEqual(entries[1].balanceAfter, s.balance(at: at(240)), accuracy: 1e-9)
+    }
+
+    func testAdjustmentOnBoundaryBelongsToEarlierSegment() throws {
+        var (s, _, _, sleep) = try makeState()
+        try s.setBalance(0, at: at(180))
+        try s.activate(sleep.id, at: at(180))
+        let entries = s.historyEntries(at: at(240))
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(entries[1].adjustments.count, 1)
+        XCTAssertEqual(entries[1].balanceAfter, 0, accuracy: 1e-9)
+        XCTAssertTrue(entries[2].adjustments.isEmpty)
+    }
+
+    func testSetBalanceKeepsSingleRunningSegment() throws {
+        var (s, _, _, _) = try makeState()
+        try s.setBalance(500, at: at(150))
+        try s.setBalance(500, at: at(160))  // no change, still no split
+        XCTAssertEqual(s.timeline(at: at(200)).count, 2)
+        XCTAssertEqual(s.anchor, at(120))
+        XCTAssertEqual(s.balance(at: at(160)), 500, accuracy: 1e-9)
+        XCTAssertEqual(s.balance(at: at(200)), 500 + 40 * 60 * 0.25, accuracy: 1e-9)
     }
 
     func testCompactionFoldsOldHistory() throws {
