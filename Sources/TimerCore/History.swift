@@ -55,3 +55,40 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
 
     public var id: Date { segment.start }
 }
+
+/// What a history edit does to the other segments, for previews.
+public struct HistoryChangeSummary: Equatable, Sendable {
+    /// Activities whose segment disappears completely.
+    public var replaced: [String] = []
+    /// Activities whose segment loses part of its time.
+    public var shortened: [String] = []
+    /// Change in total None time (positive when a gap is left).
+    public var noneDelta: TimeInterval = 0
+
+    public init() {}
+
+    /// Compares two timelines, ignoring the edited segment (identified by its old start)
+    /// and None segments, which are reported through `noneDelta`.
+    public static func compare(
+        before: [HistorySegment], after: [HistorySegment], editedStart: Date
+    ) -> HistoryChangeSummary {
+        var summary = HistoryChangeSummary()
+        func noneTime(_ segs: [HistorySegment]) -> TimeInterval {
+            segs.filter { $0.activity.kind == .none }.reduce(0) { $0 + $1.duration }
+        }
+        summary.noneDelta = noneTime(after) - noneTime(before)
+        for old in before where old.start != editedStart && old.activity.kind != .none {
+            let kept = after
+                .filter { $0.activity == old.activity }
+                .reduce(0.0) { total, seg in
+                    total + max(0, min(seg.end, old.end).timeIntervalSince(max(seg.start, old.start)))
+                }
+            if kept <= 0 {
+                if !summary.replaced.contains(old.activity.name) { summary.replaced.append(old.activity.name) }
+            } else if kept < old.duration - 0.5 {
+                if !summary.shortened.contains(old.activity.name) { summary.shortened.append(old.activity.name) }
+            }
+        }
+        return summary
+    }
+}

@@ -97,7 +97,9 @@ private struct HistoryList: View {
                     Section {
                         VStack(spacing: 0) {
                             ForEach(Array(day.entries.enumerated()), id: \.element.id) { index, entry in
-                                entryView(entry)
+                                entryView(
+                                    entry, isNewest: index == 0,
+                                    isOldest: index == day.entries.count - 1)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
                                     .background(index.isMultiple(of: 2) ? Color.primary.opacity(0.04) : .clear)
@@ -116,12 +118,13 @@ private struct HistoryList: View {
     }
 
     /// A segment row with the manual changes made during it listed beneath, newest first.
-    private func entryView(_ entry: HistoryEntry) -> some View {
+    private func entryView(_ entry: HistoryEntry, isNewest: Bool, isOldest: Bool) -> some View {
         let stripe = ActivityColor.color(for: entry.segment.activity, in: model.state)
         return VStack(spacing: 2) {
             SegmentRow(
                 model: model, segment: entry.segment, isOpen: entry.isOpen,
-                balanceAfter: entry.balanceAfter)
+                balanceAfter: entry.balanceAfter,
+                isOldestOfDay: isOldest, isNewestOfDay: isNewest)
             ForEach(entry.adjustments.reversed()) { adj in
                 AdjustmentRow(
                     model: model, adjustment: adj.adjustment,
@@ -288,6 +291,8 @@ private struct SegmentRow: View {
     let segment: HistorySegment
     let isOpen: Bool
     let balanceAfter: Double
+    let isOldestOfDay: Bool
+    let isNewestOfDay: Bool
 
     @State private var draftStart: Date?
     @State private var draftEnd: Date?
@@ -302,7 +307,9 @@ private struct SegmentRow: View {
                     .frame(width: 5)
                     .frame(maxHeight: .infinity)
                 timeEditor
-                    .frame(width: HistoryColumns.time, alignment: .leading)
+                    // Rows whose pickers show dates take the room they need.
+                    .frame(minWidth: HistoryColumns.time, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 ActivityPicker(
                     model: model,
@@ -352,13 +359,15 @@ private struct SegmentRow: View {
                 "Start",
                 Binding(
                     get: { draftStart ?? segment.start },
-                    set: { draftStart = $0 == segment.start ? nil : $0 }))
+                    set: {
+                        draftStart = Self.minute($0) == Self.minute(segment.start) ? nil : Self.minute($0)
+                    }),
+                showDate: startShowsDate)
             Text("–")
             if isOpen && draftEnd == nil {
                 Button("now") {
                     // Start editing the end of the running segment from the current minute.
-                    let now = Date()
-                    draftEnd = Calendar.current.dateInterval(of: .minute, for: now)?.start ?? now
+                    draftEnd = Self.minute(Date())
                 }
                 .buttonStyle(.borderless)
                 .bold()
@@ -368,7 +377,11 @@ private struct SegmentRow: View {
                     "End",
                     Binding(
                         get: { draftEnd ?? segment.end },
-                        set: { draftEnd = !isOpen && $0 == segment.end ? nil : $0 }))
+                        set: {
+                            let same = !isOpen && Self.minute($0) == Self.minute(segment.end)
+                            draftEnd = same ? nil : Self.minute($0)
+                        }),
+                    showDate: endShowsDate)
             }
             if isEditing {
                 Button(action: apply) { Image(systemName: "checkmark.circle.fill") }
@@ -384,11 +397,25 @@ private struct SegmentRow: View {
         }
     }
 
-    private func timePicker(_ label: String, _ value: Binding<Date>) -> some View {
-        let multiDay = !Calendar.current.isDate(segment.start, inSameDayAs: segment.end)
-        return DatePicker(
+    /// Edited times are whole minutes, so "4:30" never keeps an old boundary's seconds.
+    static func minute(_ date: Date) -> Date {
+        Calendar.current.dateInterval(of: .minute, for: date)?.start ?? date
+    }
+
+    private var multiDay: Bool {
+        !Calendar.current.isDate(segment.start, inSameDayAs: segment.end)
+    }
+    /// The start can cross midnight into the previous day for the day's first row.
+    private var startShowsDate: Bool { multiDay || isOldestOfDay }
+    /// The end can cross into the next day for a past day's last row.
+    private var endShowsDate: Bool {
+        multiDay || (isNewestOfDay && !Calendar.current.isDateInToday(segment.start))
+    }
+
+    private func timePicker(_ label: String, _ value: Binding<Date>, showDate: Bool) -> some View {
+        DatePicker(
             label, selection: value,
-            displayedComponents: multiDay ? [.date, .hourAndMinute] : [.hourAndMinute]
+            displayedComponents: showDate ? [.date, .hourAndMinute] : [.hourAndMinute]
         )
         .labelsHidden()
         .help(label == "Start" ? "When this started" : "When this ended")
@@ -412,30 +439,41 @@ private struct SegmentRow: View {
             let now = Date()
             let before = model.state.balance(at: now)
             let after = next.balance(at: now)
-            let removed = removedCount(next, now: now)
+            let change = HistoryChangeSummary.compare(
+                before: model.state.timeline(at: now), after: next.timeline(at: now),
+                editedStart: segment.start)
             HStack(spacing: 6) {
                 Text("Balance \(TimeFormat.format(before)) → \(TimeFormat.format(after))")
-                if removed > 0 {
-                    Text("· replaces \(removed) \(removed == 1 ? "entry" : "entries")")
+                if !change.replaced.isEmpty {
+                    Text("· replaces \(change.replaced.joined(separator: ", "))")
                         .foregroundStyle(.orange)
                 }
-                if isOpen, draftEnd != nil, segment.activity.kind != .none {
-                    Text("· stops it; None runs after").foregroundStyle(.secondary)
+                if !change.shortened.isEmpty {
+                    Text("· shortens \(change.shortened.joined(separator: ", "))")
+                        .foregroundStyle(.orange)
+                }
+                if change.noneDelta >= 60 {
+                    Text("· leaves \(DurationFormat.format(change.noneDelta)) of None")
+                        .foregroundStyle(.secondary)
+                } else if change.noneDelta <= -60 {
+                    Text("· fills \(DurationFormat.format(-change.noneDelta)) of None")
+                        .foregroundStyle(.secondary)
+                }
+                if next == model.state {
+                    Text("· no change").foregroundStyle(.secondary)
                 }
             }
+            .lineLimit(1)
         } else {
-            Text("End must be after start, and the new times must overlap the current ones.")
-                .foregroundStyle(.red)
+            Text(invalidReason).foregroundStyle(.red)
         }
     }
 
-    /// Other segments that would disappear entirely.
-    private func removedCount(_ next: LedgerState, now: Date) -> Int {
-        let after = next.timeline(at: now)
-        return model.state.timeline(at: now).filter { old in
-            old.start != segment.start
-                && !after.contains { $0.activity == old.activity && $0.start < old.end && $0.end > old.start }
-        }.count
+    private var invalidReason: String {
+        let start = draftStart ?? segment.start
+        let end = draftEnd ?? (isOpen ? Date() : segment.end)
+        if end <= start { return "The end must be after the start." }
+        return "The new times must overlap the current ones. To place it elsewhere, use \"I switched to\"."
     }
 
     private func apply() {

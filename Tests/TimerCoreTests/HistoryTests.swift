@@ -108,13 +108,22 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(s.activeID, study.id)
     }
 
-    func testEndEarlierGivesTimeToNext() throws {
+    func testEndEarlierLeavesNoneGap() throws {
         var (s, workout, study, _) = try makeState()
         try s.setHistorySegmentTimes(startingAt: at(0), start: nil, end: at(60), now: at(240))
         let tl = s.timeline(at: at(240))
-        XCTAssertEqual(tl.map(\.activity), [workout, study])
-        XCTAssertEqual(tl.map(\.start), [at(0), at(60)])
-        XCTAssertEqual(s.balance(at: at(240)), (30 + 45) * 60, accuracy: 1e-9)
+        XCTAssertEqual(tl.map(\.activity), [workout, Activity.none, study])
+        XCTAssertEqual(tl.map(\.start), [at(0), at(60), at(120)])
+        XCTAssertEqual(s.balance(at: at(240)), (30 + 30) * 60, accuracy: 1e-9)
+    }
+
+    func testEndEarlierExtendsFollowingNone() throws {
+        var (s, workout, study, _) = try makeState()
+        try s.insertHistorySwitch(at: at(90), to: Activity.noneID, now: at(240))  // W 0–90, None 90–120
+        try s.setHistorySegmentTimes(startingAt: at(0), start: nil, end: at(60), now: at(240))
+        let tl = s.timeline(at: at(240))
+        XCTAssertEqual(tl.map(\.activity), [workout, Activity.none, study])
+        XCTAssertEqual(tl.map(\.start), [at(0), at(60), at(120)])
     }
 
     func testEndingRunningSegmentEarlyStopsIt() throws {

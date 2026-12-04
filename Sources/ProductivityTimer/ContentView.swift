@@ -26,7 +26,7 @@ struct ContentView: View {
         }
         .padding()
         // History rows need more width than the tile grid.
-        .frame(minWidth: showingHistory ? 700 : 360, minHeight: 420)
+        .frame(minWidth: showingHistory ? 760 : 360, minHeight: 420)
         .confirmationDialog(
             pendingDelete.map { "Delete \($0.name)?" } ?? "Delete task?",
             isPresented: Binding(
