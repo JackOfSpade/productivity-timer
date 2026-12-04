@@ -153,11 +153,12 @@ final class LedgerStateTests: XCTestCase {
         XCTAssertFalse(task.isBuiltIn)
     }
 
-    func testSetBalanceMovesAnchorBackwards() throws {
+    func testSetBalanceWithClockBehindAnchorKeepsAnchor() throws {
         var s = LedgerState(now: t0)
         let earlier = t0.addingTimeInterval(-50)
         try s.setBalance(10, at: earlier)
-        XCTAssertEqual(s.anchor, earlier)
+        XCTAssertEqual(s.anchor, t0, "history must stay contiguous")
+        XCTAssertEqual(s.balance(at: t0), 10)
     }
 
     func testStopSettlesAndActivatesNone() throws {
@@ -216,7 +217,9 @@ final class LedgerStateTests: XCTestCase {
         XCTAssertTrue(s.recoverAfterRestart(now: t0.addingTimeInterval(9_000)))
         XCTAssertEqual(s.activeID, Activity.noneID)
         XCTAssertEqual(s.anchorBalance, 0)
-        XCTAssertEqual(s.anchor, t0.addingTimeInterval(1_000))
+        // The countdown never ran, so the None stretches merge into one running segment.
+        XCTAssertEqual(s.anchor, t0)
+        XCTAssertEqual(s.timeline(at: t0.addingTimeInterval(9_000)).count, 1)
     }
 
     func testRecoverWhenNoneIsActiveChangesNothing() {

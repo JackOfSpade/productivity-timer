@@ -47,7 +47,7 @@ final class StateStoreTests: XCTestCase {
         try Data(json.utf8).write(to: url)
         let loaded = StateStore(url: url).load(now: t0.addingTimeInterval(5_000))
         XCTAssertNil(loaded.lastSeen)
-        XCTAssertEqual(loaded.version, 1)
+        XCTAssertEqual(loaded.version, LedgerState.currentVersion)
         XCTAssertEqual(loaded.anchorBalance, 75.5)
         XCTAssertEqual(loaded.anchor, t0)
         XCTAssertEqual(loaded.activeID, Activity.countdownID)
@@ -91,7 +91,7 @@ final class StateStoreTests: XCTestCase {
         XCTAssertEqual(s.tasks, [good])
         XCTAssertEqual(s.activeID, Activity.noneID)
         XCTAssertEqual(s.anchorBalance, 0)
-        XCTAssertEqual(s.version, 1)
+        XCTAssertEqual(s.version, LedgerState.currentVersion)
     }
 
     func testSanitizeKeepsKnownActive() {

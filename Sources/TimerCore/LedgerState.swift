@@ -3,7 +3,10 @@ import Foundation
 /// Free-time ledger. The balance is stored as a value at an anchor time plus the
 /// active activity's rate, so it can be computed for any instant without ticking.
 public struct LedgerState: Codable, Equatable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
+
+    /// History older than this is folded into `historyBase` and can no longer be edited.
+    public static let historyRetention: TimeInterval = 14 * 24 * 3600
 
     public var version: Int
     public var anchorBalance: Double
@@ -14,6 +17,15 @@ public struct LedgerState: Codable, Equatable, Sendable {
     /// saves). Optional so state files written before this field existed still decode.
     public var lastSeen: Date?
 
+    /// Closed segments in time order, contiguous, with the last one ending at `anchor`.
+    /// The running segment `[anchor, now)` is implicit (see `timeline(at:)`).
+    public var history: [HistorySegment]
+    /// Manual balance changes within the retained history.
+    public var adjustments: [BalanceAdjustment]
+    /// Balance at the start of the retained history. Invariant:
+    /// `anchorBalance == historyBase + Σ history.delta + Σ adjustments.delta`.
+    public var historyBase: Double
+
     public init(now: Date) {
         version = Self.currentVersion
         anchorBalance = 0
@@ -21,6 +33,29 @@ public struct LedgerState: Codable, Equatable, Sendable {
         activeID = Activity.noneID
         tasks = []
         lastSeen = nil
+        history = []
+        adjustments = []
+        historyBase = 0
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case version, anchorBalance, anchor, activeID, tasks, lastSeen
+        case history, adjustments, historyBase
+    }
+
+    /// History fields are optional on disk so version 1 files still load; their
+    /// history starts at the saved anchor.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        anchorBalance = try c.decode(Double.self, forKey: .anchorBalance)
+        anchor = try c.decode(Date.self, forKey: .anchor)
+        activeID = try c.decode(UUID.self, forKey: .activeID)
+        tasks = try c.decode([Activity].self, forKey: .tasks)
+        lastSeen = try c.decodeIfPresent(Date.self, forKey: .lastSeen)
+        history = try c.decodeIfPresent([HistorySegment].self, forKey: .history) ?? []
+        adjustments = try c.decodeIfPresent([BalanceAdjustment].self, forKey: .adjustments) ?? []
+        historyBase = try c.decodeIfPresent(Double.self, forKey: .historyBase) ?? anchorBalance
     }
 
     /// Countdown first, then user tasks, then "none".
@@ -48,8 +83,12 @@ public struct LedgerState: Codable, Equatable, Sendable {
     /// Folds accrued time into `anchorBalance`. The anchor never moves backwards,
     /// so a clock that jumps back does not re-accrue time already counted.
     public mutating func settle(at now: Date) {
-        anchorBalance = balance(at: now)
-        anchor = max(anchor, now)
+        if now > anchor {
+            history.append(HistorySegment(start: anchor, end: now, activity: active))
+            anchor = now
+        }
+        compactHistory(now: now)
+        normalizeHistory(mergeIntoRunning: false)
     }
 
     public mutating func activate(_ id: UUID, at now: Date) throws {
@@ -57,6 +96,7 @@ public struct LedgerState: Codable, Equatable, Sendable {
         if id == active.id { return }
         settle(at: now)
         activeID = id
+        normalizeHistory()
     }
 
     /// Settles and switches to None. No-op when None is already active.
@@ -64,6 +104,7 @@ public struct LedgerState: Codable, Equatable, Sendable {
         guard active.id != Activity.noneID else { return }
         settle(at: now)
         activeID = Activity.noneID
+        normalizeHistory()
     }
 
     /// Call once after loading state at launch. If an activity was left running
@@ -77,6 +118,7 @@ public struct LedgerState: Codable, Equatable, Sendable {
         let end = min(now, max(anchor, lastSeen ?? anchor))
         settle(at: end)
         activeID = Activity.noneID
+        normalizeHistory()
         return true
     }
 
@@ -104,14 +146,18 @@ public struct LedgerState: Codable, Equatable, Sendable {
         if activeID == id {
             settle(at: now)
             activeID = Activity.noneID
+            normalizeHistory()
         }
         tasks.remove(at: index)
     }
 
     public mutating func setBalance(_ seconds: Double, at now: Date) throws {
         guard seconds.isFinite else { throw LedgerError.invalidBalance }
-        anchorBalance = seconds
-        anchor = now
+        settle(at: now)
+        let delta = seconds - anchorBalance
+        guard delta != 0 else { return }
+        adjustments.append(BalanceAdjustment(at: max(anchor, now), delta: delta))
+        normalizeHistory(mergeIntoRunning: false)
     }
 
     /// Repairs state loaded from disk: drops invalid or duplicate tasks, resets a
@@ -127,6 +173,187 @@ public struct LedgerState: Codable, Equatable, Sendable {
         }
         if !anchorBalance.isFinite { anchorBalance = 0 }
         if activity(withID: activeID) == nil { activeID = Activity.noneID }
+        if !historyIsValid {
+            history = []
+            adjustments = []
+            historyBase = anchorBalance
+        }
+        // The stored balance is authoritative; reconcile the base to it.
+        let recomputed = historyBase + historyDelta
+        if abs(recomputed - anchorBalance) > 1e-6 { historyBase += anchorBalance - recomputed }
+        normalizeHistory(mergeIntoRunning: false)
         version = Self.currentVersion
+    }
+
+    private var historyIsValid: Bool {
+        guard historyBase.isFinite,
+            adjustments.allSatisfy({ $0.delta.isFinite }),
+            history.allSatisfy({
+                $0.start < $0.end && Activity.isValidRatio($0.activity.ratio)
+                    && $0.activity.rate.isFinite
+            })
+        else { return false }
+        for (a, b) in zip(history, history.dropFirst()) where a.end != b.start { return false }
+        if let last = history.last, last.end != anchor { return false }
+        return true
+    }
+}
+
+// MARK: - History
+
+extension LedgerState {
+    private var historyDelta: Double {
+        history.reduce(0) { $0 + $1.delta } + adjustments.reduce(0) { $0 + $1.delta }
+    }
+
+    /// Start of the retained (editable) history.
+    public var historyStart: Date { history.first?.start ?? anchor }
+
+    /// Closed history plus the running segment `[anchor, now]`.
+    public func timeline(at now: Date) -> [HistorySegment] {
+        history + [HistorySegment(start: anchor, end: max(anchor, now), activity: active)]
+    }
+
+    /// Segments and adjustments in time order, each with the balance after it.
+    public func historyRows(at now: Date) -> [HistoryRow] {
+        let segments = timeline(at: now)
+        let adjusts = adjustments.sorted { $0.at < $1.at }
+        var rows: [HistoryRow] = []
+        var balance = historyBase
+        var j = 0
+        for (i, seg) in segments.enumerated() {
+            // Adjustments made before this segment started come first.
+            while j < adjusts.count, adjusts[j].at < seg.start {
+                balance += adjusts[j].delta
+                rows.append(.adjustment(adjusts[j], balanceAfter: balance))
+                j += 1
+            }
+            let isOpen = i == segments.count - 1
+            balance += seg.delta
+            rows.append(.segment(seg, isOpen: isOpen, balanceAfter: balance))
+            // Adjustments made during the segment are listed right after it.
+            while j < adjusts.count, isOpen || adjusts[j].at <= seg.end {
+                balance += adjusts[j].delta
+                rows.append(.adjustment(adjusts[j], balanceAfter: balance))
+                j += 1
+            }
+        }
+        return rows
+    }
+
+    /// Changes the activity of the segment starting at `start`. Changing the running
+    /// segment switches the active activity from that segment's start.
+    public mutating func setHistoryActivity(
+        _ activityID: UUID, forSegmentStarting start: Date
+    ) throws {
+        guard let activity = activity(withID: activityID) else { throw LedgerError.unknownActivity }
+        if start == anchor {
+            activeID = activityID
+        } else {
+            guard let i = history.firstIndex(where: { $0.start == start }) else {
+                throw LedgerError.invalidHistoryEdit
+            }
+            history[i].activity = activity
+        }
+        normalizeHistory()
+    }
+
+    /// Records that `activityID` started at `time`, lasting until the end of the
+    /// segment that contains `time`. Use it to fix a forgotten switch.
+    public mutating func insertHistorySwitch(
+        at time: Date, to activityID: UUID, now: Date
+    ) throws {
+        guard let activity = activity(withID: activityID) else { throw LedgerError.unknownActivity }
+        guard time >= historyStart, time <= max(anchor, now) else {
+            throw LedgerError.invalidHistoryEdit
+        }
+        if time >= anchor {
+            if time > anchor {
+                history.append(HistorySegment(start: anchor, end: time, activity: active))
+                anchor = time
+            }
+            activeID = activityID
+        } else {
+            guard let i = history.firstIndex(where: { $0.start <= time && time < $0.end }) else {
+                throw LedgerError.invalidHistoryEdit
+            }
+            if history[i].start == time {
+                history[i].activity = activity
+            } else {
+                var tail = history[i]
+                tail.start = time
+                tail.activity = activity
+                history[i].end = time
+                history.insert(tail, at: i + 1)
+            }
+        }
+        normalizeHistory()
+    }
+
+    /// Moves the boundary between the segment starting at `start` and the one before
+    /// it. The new start is clamped between the previous segment's start and this
+    /// segment's end; a neighbour shrunk to nothing is removed.
+    public mutating func moveHistorySegment(
+        startingAt start: Date, to newStart: Date, now: Date
+    ) throws {
+        let segments = timeline(at: now)
+        guard let i = segments.firstIndex(where: { $0.start == start }), i > 0 else {
+            throw LedgerError.invalidHistoryEdit
+        }
+        let clamped = min(max(newStart, segments[i - 1].start), segments[i].end)
+        if i == segments.count - 1 {
+            anchor = clamped
+        } else {
+            history[i].start = clamped
+        }
+        history[i - 1].end = clamped
+        normalizeHistory()
+    }
+
+    public mutating func removeAdjustment(_ id: UUID) throws {
+        guard let i = adjustments.firstIndex(where: { $0.id == id }) else {
+            throw LedgerError.invalidHistoryEdit
+        }
+        adjustments.remove(at: i)
+        normalizeHistory()
+    }
+
+    /// Folds segments and adjustments that ended before the retention window into
+    /// `historyBase`.
+    mutating func compactHistory(now: Date) {
+        let cutoff = now.addingTimeInterval(-Self.historyRetention)
+        while let first = history.first, first.end <= cutoff {
+            historyBase += first.delta
+            history.removeFirst()
+        }
+        let start = historyStart
+        adjustments.removeAll { a in
+            guard a.at < start else { return false }
+            historyBase += a.delta
+            return true
+        }
+    }
+
+    /// Drops empty segments, merges neighbours with the same activity and recomputes
+    /// `anchorBalance`. With `mergeIntoRunning`, a last closed segment matching the
+    /// active activity is folded into the running segment (moving `anchor` back);
+    /// `settle` passes false so the anchor only moves forward.
+    mutating func normalizeHistory(mergeIntoRunning: Bool = true) {
+        var merged: [HistorySegment] = []
+        for seg in history where seg.end > seg.start {
+            if var last = merged.last, last.activity == seg.activity, last.end == seg.start {
+                last.end = seg.end
+                merged[merged.count - 1] = last
+            } else {
+                merged.append(seg)
+            }
+        }
+        if mergeIntoRunning, let last = merged.last, last.activity == active {
+            anchor = last.start
+            merged.removeLast()
+        }
+        history = merged
+        adjustments.sort { $0.at < $1.at }
+        anchorBalance = historyBase + historyDelta
     }
 }

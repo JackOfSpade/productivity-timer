@@ -5,6 +5,7 @@ import TimerCore
 struct ContentView: View {
     let model: AppModel
     @State private var showingBalanceSheet = false
+    @State private var showingHistory = false
     @State private var pendingDelete: Activity?
 
     var body: some View {
@@ -22,6 +23,9 @@ struct ContentView: View {
         .frame(minWidth: 360, minHeight: 420)
         .sheet(isPresented: $showingBalanceSheet) {
             BalanceSheet(model: model, isPresented: $showingBalanceSheet)
+        }
+        .sheet(isPresented: $showingHistory) {
+            HistorySheet(model: model, isPresented: $showingHistory)
         }
         .confirmationDialog(
             pendingDelete.map { "Delete \($0.name)?" } ?? "Delete task?",
@@ -155,13 +159,22 @@ struct ContentView: View {
             .buttonStyle(ActivityButtonStyle(isActive: isActive, cornerRadius: 16))
             .accessibilityValue(isActive ? "active" : "inactive")
 
-            Button {
-                showingBalanceSheet = true
-            } label: {
-                Image(systemName: "pencil")
+            VStack(spacing: 6) {
+                Button {
+                    showingBalanceSheet = true
+                } label: {
+                    Image(systemName: "pencil")
+                }
+                .help("Set balance")
+                .accessibilityLabel("Set balance")
+                Button {
+                    showingHistory = true
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                }
+                .help("History")
+                .accessibilityLabel("History")
             }
-            .help("Set balance")
-            .accessibilityLabel("Set balance")
         }
         .frame(height: bannerHeight(s))
     }

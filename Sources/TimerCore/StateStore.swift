@@ -49,7 +49,14 @@ public struct StateStore: Sendable {
         }
     }
 
+    /// `PRODUCTIVITY_TIMER_STATE_PATH` overrides the location (for testing a dev build
+    /// without touching the real state file).
     public static func defaultURL() -> URL {
+        if let path = ProcessInfo.processInfo.environment["PRODUCTIVITY_TIMER_STATE_PATH"],
+            !path.isEmpty
+        {
+            return URL(fileURLWithPath: path)
+        }
         let fm = FileManager.default
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")

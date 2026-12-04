@@ -51,5 +51,5 @@ public struct Activity: Codable, Identifiable, Equatable, Sendable {
 }
 
 public enum LedgerError: Error, Equatable {
-    case emptyName, invalidRatio, invalidBalance, cannotDeleteBuiltIn, unknownActivity
+    case emptyName, invalidRatio, invalidBalance, cannotDeleteBuiltIn, unknownActivity, invalidHistoryEdit
 }

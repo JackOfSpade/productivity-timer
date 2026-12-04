@@ -142,6 +142,52 @@ final class AppModel {
         } describe: { _ in "balance set to \(seconds) seconds" })
     }
 
+    // MARK: History
+
+    /// Refreshes the display clock, e.g. when the history sheet opens while idle.
+    func refreshNow() { now = Date() }
+
+    func setHistoryActivity(_ activityID: UUID, forSegmentStarting start: Date) {
+        historyEdit("setHistoryActivity") { state, _ in
+            try state.setHistoryActivity(activityID, forSegmentStarting: start)
+        } describe: { next in
+            "history: segment at \(start) set to \(next.activity(withID: activityID)?.name ?? "?")"
+        }
+    }
+
+    func insertHistorySwitch(at time: Date, to activityID: UUID) {
+        historyEdit("insertHistorySwitch") { state, now in
+            try state.insertHistorySwitch(at: time, to: activityID, now: now)
+        } describe: { next in
+            "history: switch to \(next.activity(withID: activityID)?.name ?? "?") inserted at \(time)"
+        }
+    }
+
+    func moveHistorySegment(startingAt start: Date, to newStart: Date) {
+        historyEdit("moveHistorySegment") { state, now in
+            try state.moveHistorySegment(startingAt: start, to: newStart, now: now)
+        } describe: { _ in "history: segment at \(start) moved to \(newStart)" }
+    }
+
+    func removeAdjustment(_ id: UUID) {
+        historyEdit("removeAdjustment") { state, _ in
+            try state.removeAdjustment(id)
+        } describe: { _ in "history: removed balance adjustment \(id)" }
+    }
+
+    private func historyEdit(
+        _ action: String,
+        _ change: (inout LedgerState, Date) throws -> Void,
+        describe: (LedgerState) -> String
+    ) {
+        let before = balanceDescription
+        if let error = mutate(action, change, describe: { next in
+            "\(describe(next)); balance \(before) -> \(String(format: "%.1f", next.balance(at: Date())))"
+        }) {
+            lastError = message(for: error) ?? "Could not edit history."
+        }
+    }
+
     static let ratioHint: String = {
         let limit = Int(Activity.maxRatioMagnitude)
         return "Ratio must be a number between -\(limit) and \(limit)."
@@ -209,6 +255,7 @@ final class AppModel {
         case .invalidBalance: return "Balance must be a finite time."
         case .cannotDeleteBuiltIn: return "Built-in activities cannot be deleted."
         case .unknownActivity: return "That task no longer exists."
+        case .invalidHistoryEdit: return "That history entry changed; try again."
         case nil: return error.localizedDescription
         }
     }
