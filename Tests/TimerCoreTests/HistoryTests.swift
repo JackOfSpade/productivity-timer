@@ -80,12 +80,12 @@ final class HistoryTests: XCTestCase {
         XCTAssertFalse(s.history.contains { $0.activity == workout })
     }
 
-    func testMoveStartLaterGivesTimeToPrevious() throws {
+    func testMoveStartLaterLeavesNone() throws {
         var (s, workout, study, _) = try makeState()
         try s.moveHistorySegment(startingAt: at(120), to: at(150), now: at(240))
         let tl = s.timeline(at: at(240))
-        XCTAssertEqual(tl.map(\.activity), [workout, study])
-        XCTAssertEqual(tl.map(\.start), [at(0), at(150)])
+        XCTAssertEqual(tl.map(\.activity), [workout, Activity.none, study])
+        XCTAssertEqual(tl.map(\.start), [at(0), at(120), at(150)])
     }
 
     func testFirstSegmentStartLaterLeavesNone() throws {

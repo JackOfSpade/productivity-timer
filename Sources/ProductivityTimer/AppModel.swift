@@ -159,14 +159,6 @@ final class AppModel {
         }
     }
 
-    func insertHistorySwitch(at time: Date, to activityID: UUID) {
-        historyEdit("insertHistorySwitch") { state, now in
-            try state.insertHistorySwitch(at: time, to: activityID, now: now)
-        } describe: { next in
-            "history: switch to \(next.activity(withID: activityID)?.name ?? "?") inserted at \(time)"
-        }
-    }
-
     /// nil keeps a bound; a nil end keeps the running segment running.
     func setHistorySegmentTimes(startingAt start: Date, start newStart: Date?, end newEnd: Date?) {
         historyEdit("setHistorySegmentTimes") { state, now in

@@ -117,6 +117,15 @@ final class HistoryEdgeCaseTests: XCTestCase {
         XCTAssertEqual(s, before)
     }
 
+    func testEndEarlierOnRunningTaskAfterNoneRunsNoneToNow() throws {
+        try build([(0, A), (60, Activity.none), (90, B)])
+        try edit(90, newEnd: 150)
+        XCTAssertEqual(shape(300), ["A@0", "None@60", "B@90", "None@150"])
+        XCTAssertEqual(s.activeID, Activity.noneID)
+        XCTAssertEqual(s.timeline(at: at(300)).last?.end, at(300))
+        assertConsistent(300)
+    }
+
     func testEndEarlierOnRunningSegmentStopsIt() throws {
         try build([(0, A), (60, B)])
         try edit(60, newEnd: 200)
@@ -141,10 +150,10 @@ final class HistoryEdgeCaseTests: XCTestCase {
         assertConsistent(300)
     }
 
-    func testStartLaterExtendsPrevious() throws {
+    func testStartLaterLeavesNoneAfterPrevious() throws {
         try build([(0, A), (60, B), (120, C)])
         try edit(60, newStart: 90)
-        XCTAssertEqual(shape(300), ["A@0", "B@90", "C@120"])
+        XCTAssertEqual(shape(300), ["A@0", "None@60", "B@90", "C@120"])
         assertConsistent(300)
     }
 
@@ -160,7 +169,7 @@ final class HistoryEdgeCaseTests: XCTestCase {
     func testShrinkBothWays() throws {
         try build([(0, A), (60, B), (120, C)])
         try edit(60, newStart: 70, newEnd: 110)
-        XCTAssertEqual(shape(300), ["A@0", "B@70", "None@110", "C@120"])
+        XCTAssertEqual(shape(300), ["A@0", "None@60", "B@70", "None@110", "C@120"])
         assertConsistent(300)
     }
 
@@ -209,11 +218,11 @@ final class HistoryEdgeCaseTests: XCTestCase {
         assertConsistent(300)
     }
 
-    func testPreviousDeletedTaskExtendsWhenStartMovesLater() throws {
+    func testStartLaterAfterDeletedTaskLeavesNone() throws {
         try build([(0, A), (60, B), (100, Activity.none)])
         try s.deleteTask(a.id, at: at(100))
         try edit(60, newStart: 70)
-        XCTAssertEqual(shape(300), ["A@0", "B@70", "None@100"])
+        XCTAssertEqual(shape(300), ["A@0", "None@60", "B@70", "None@100"])
         assertConsistent(300)
     }
 }

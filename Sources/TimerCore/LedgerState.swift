@@ -304,9 +304,9 @@ extension LedgerState {
     /// (for the running segment, a nil end keeps it running).
     ///
     /// - Growing over neighbours overwrites them; segments covered completely disappear.
-    /// - A later start hands the freed time to the previous segment (None at the
-    ///   history start). An earlier end leaves a None gap instead of moving the next
-    ///   segment's start; a following None segment simply absorbs it.
+    /// - Shrinking either side leaves a None gap rather than moving a neighbour; a
+    ///   neighbouring None segment simply absorbs it. Ending the running segment early
+    ///   therefore makes None run from the new end until now.
     /// - Bounds are clamped to the retained history and to now. The new range must
     ///   overlap the old one; use `insertHistorySwitch` to place an activity elsewhere.
     public mutating func setHistorySegmentTimes(
@@ -321,9 +321,7 @@ extension LedgerState {
         let s = max(newStart ?? seg.start, historyStart)
         let e = min(newEnd ?? seg.end, limit)
         guard s < e, s < seg.end, e > seg.start else { throw LedgerError.invalidHistoryEdit }
-        let previous = i > 0 ? segs[i - 1].activity : Activity.none
-
-        if s > seg.start { segs = Self.paint(segs, from: seg.start, to: s, with: previous) }
+        if s > seg.start { segs = Self.paint(segs, from: seg.start, to: s, with: Activity.none) }
         if e < seg.end { segs = Self.paint(segs, from: e, to: seg.end, with: Activity.none) }
         segs = Self.paint(segs, from: s, to: e, with: seg.activity)
         try applyTimeline(segs)

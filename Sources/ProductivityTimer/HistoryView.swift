@@ -11,11 +11,8 @@ struct HistoryPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Text("History").font(.title2.bold())
-                    .help("Changing history recalculates the balance. The last 14 days can be edited; deleted tasks keep their ratio until replaced.")
-                InsertSwitchForm(model: model)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+                    .help("Changing history recalculates the balance. Shortening an entry leaves None, which you can change to another activity. The last 14 days can be edited; deleted tasks keep their ratio until replaced.")
+                Spacer()
                 Button {
                     model.undoHistoryEdit()
                 } label: {
@@ -27,7 +24,6 @@ struct HistoryPanel: View {
                 Button("Done", action: onDone)
             }
             HStack(spacing: 10) {
-                Color.clear.frame(width: 5, height: 1)
                 Text("Time").frame(width: HistoryColumns.time, alignment: .leading)
                 Text("Activity").frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
                 Text("Duration").frame(width: 70, alignment: .trailing)
@@ -48,36 +44,6 @@ struct HistoryPanel: View {
     }
 }
 
-/// "At [time] I switched to [activity]": splits the segment containing that time.
-private struct InsertSwitchForm: View {
-    let model: AppModel
-    @State private var time = Date()
-    @State private var activityID = Activity.noneID
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text("At")
-            DatePicker(
-                "Time",
-                selection: $time,
-                in: model.state.historyStart...max(model.state.historyStart, Date()),
-                displayedComponents: [.date, .hourAndMinute]
-            )
-            .labelsHidden()
-            Text("I switched to")
-            ActivityPicker(model: model, selection: $activityID, extra: nil)
-                .frame(minWidth: 140, maxWidth: .infinity)
-            Button("Add") {
-                model.insertHistorySwitch(at: min(time, Date()), to: activityID)
-            }
-        }
-        .onAppear {
-            time = Date()
-            activityID = model.state.activeID
-        }
-    }
-}
-
 /// History rows grouped by day (newest first), each day with a 24-hour bar.
 private struct HistoryList: View {
     let model: AppModel
@@ -90,7 +56,6 @@ private struct HistoryList: View {
     }
 
     var body: some View {
-        let segments = model.state.timeline(at: now)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8, pinnedViews: [.sectionHeaders]) {
                 ForEach(days()) { day in
@@ -107,9 +72,7 @@ private struct HistoryList: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     } header: {
-                        DayHeader(
-                            model: model, day: day.start, entries: day.entries,
-                            segments: segments, now: now)
+                        DayHeader(day: day.start)
                     }
                 }
             }
@@ -119,8 +82,7 @@ private struct HistoryList: View {
 
     /// A segment row with the manual changes made during it listed beneath, newest first.
     private func entryView(_ entry: HistoryEntry, isNewest: Bool, isOldest: Bool) -> some View {
-        let stripe = ActivityColor.color(for: entry.segment.activity, in: model.state)
-        return VStack(spacing: 2) {
+        VStack(spacing: 2) {
             SegmentRow(
                 model: model, segment: entry.segment, isOpen: entry.isOpen,
                 balanceAfter: entry.balanceAfter,
@@ -128,7 +90,7 @@ private struct HistoryList: View {
             ForEach(entry.adjustments.reversed()) { adj in
                 AdjustmentRow(
                     model: model, adjustment: adj.adjustment,
-                    balanceAfter: adj.balanceAfter, stripe: stripe)
+                    balanceAfter: adj.balanceAfter)
             }
         }
     }
@@ -149,43 +111,18 @@ private struct HistoryList: View {
     }
 }
 
-/// Day title, earned/used totals and a 24-hour bar of that day's activities.
+/// Day title, pinned above that day's rows.
 private struct DayHeader: View {
-    let model: AppModel
     let day: Date
-    let entries: [HistoryEntry]
-    let segments: [HistorySegment]
-    let now: Date
 
     var body: some View {
-        let (earned, used, adjusted) = totals
-        HStack(alignment: .top, spacing: 12) {
-            Text(title)
-                .font(.headline)
-                .lineLimit(1)
-                .frame(width: HistoryColumns.time + 15, alignment: .leading)
-            DayBar(model: model, day: day, segments: segments, now: now)
-            VStack(alignment: .trailing, spacing: 0) {
-                if earned > 0 {
-                    Text(DurationFormat.signed(earned)).foregroundStyle(.green)
-                        .help("Earned")
-                }
-                if used < 0 {
-                    Text(DurationFormat.signed(used)).foregroundStyle(.red)
-                        .help("Used")
-                }
-                if adjusted != 0 {
-                    Text(DurationFormat.signed(adjusted)).foregroundStyle(.secondary)
-                        .help("Set manually")
-                }
-            }
-            .font(.caption)
-            .monospacedDigit()
-            .frame(width: 84, alignment: .trailing)
-        }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 8)
-        .background(.background)
+        Text(title)
+            .font(.headline)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .background(.background)
     }
 
     private var title: String {
@@ -193,90 +130,6 @@ private struct DayHeader: View {
         if cal.isDateInToday(day) { return "Today" }
         if cal.isDateInYesterday(day) { return "Yesterday" }
         return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
-    }
-
-    private var totals: (Double, Double, Double) {
-        var earned = 0.0, used = 0.0, adjusted = 0.0
-        for entry in entries {
-            let delta = entry.segment.delta
-            if delta > 0 { earned += delta } else { used += delta }
-            adjusted += entry.adjustments.reduce(0) { $0 + $1.adjustment.delta }
-        }
-        return (earned, used, adjusted)
-    }
-}
-
-/// Midnight-to-midnight strip coloured by activity, with hour ticks.
-private struct DayBar: View {
-    let model: AppModel
-    let day: Date
-    let segments: [HistorySegment]
-    let now: Date
-
-    var body: some View {
-        let dayEnd = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
-        let span = dayEnd.timeIntervalSince(day)
-        VStack(spacing: 2) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.06))
-                    ForEach(segments) { seg in
-                        let start = max(seg.start, day), end = min(seg.end, dayEnd)
-                        if end > start {
-                            Rectangle()
-                                .fill(ActivityColor.color(for: seg.activity, in: model.state))
-                                .frame(width: max(1, geo.size.width * end.timeIntervalSince(start) / span))
-                                .offset(x: geo.size.width * start.timeIntervalSince(day) / span)
-                                .help("\(seg.activity.name): \(seg.start.formatted(date: .omitted, time: .shortened)) – \(seg.end.formatted(date: .omitted, time: .shortened))")
-                        }
-                    }
-                    if now > day, now < dayEnd {
-                        Rectangle()
-                            .fill(Color.primary)
-                            .frame(width: 2)
-                            .offset(x: geo.size.width * now.timeIntervalSince(day) / span - 1)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-            }
-            .frame(height: 12)
-            HStack {
-                ForEach([0, 6, 12, 18], id: \.self) { hour in
-                    Text(hourLabel(hour)).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        }
-    }
-
-    private func hourLabel(_ hour: Int) -> String {
-        let date = Calendar.current.date(byAdding: .hour, value: hour, to: day) ?? day
-        return date.formatted(.dateTime.hour())
-    }
-}
-
-/// Stable colours per activity, shared by the day bar and row stripes.
-enum ActivityColor {
-    private static let palette: [Color] = [
-        Color(.sRGB, red: 0.36, green: 0.62, blue: 0.85),
-        Color(.sRGB, red: 0.85, green: 0.65, blue: 0.30),
-        Color(.sRGB, red: 0.55, green: 0.45, blue: 0.80),
-        Color(.sRGB, red: 0.35, green: 0.70, blue: 0.62),
-        Color(.sRGB, red: 0.82, green: 0.48, blue: 0.65),
-        Color(.sRGB, red: 0.60, green: 0.70, blue: 0.35),
-    ]
-
-    static func color(for activity: Activity, in state: LedgerState) -> Color {
-        switch activity.kind {
-        case .countdown: return Color(.sRGB, red: 0.80, green: 0.36, blue: 0.32)
-        case .none: return Color.gray.opacity(0.35)
-        case .task:
-            guard let i = state.tasks.firstIndex(where: { $0.id == activity.id }) else {
-                return Color.gray.opacity(0.7)  // deleted task
-            }
-            return palette[i % palette.count]
-        }
     }
 }
 
@@ -302,10 +155,6 @@ private struct SegmentRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(ActivityColor.color(for: segment.activity, in: model.state))
-                    .frame(width: 5)
-                    .frame(maxHeight: .infinity)
                 timeEditor
                     // Rows whose pickers show dates take the room they need.
                     .frame(minWidth: HistoryColumns.time, alignment: .leading)
@@ -339,7 +188,7 @@ private struct SegmentRow: View {
             if isEditing {
                 preview
                     .font(.caption)
-                    .padding(.leading, 15)
+                    .padding(.leading, 4)
             }
         }
         .monospacedDigit()
@@ -362,7 +211,7 @@ private struct SegmentRow: View {
                     set: {
                         draftStart = Self.minute($0) == Self.minute(segment.start) ? nil : Self.minute($0)
                     }),
-                showDate: startShowsDate)
+                showDate: startShowsDate, latest: latestStart)
             Text("–")
             if isOpen && draftEnd == nil {
                 Button("now") {
@@ -381,7 +230,7 @@ private struct SegmentRow: View {
                             let same = !isOpen && Self.minute($0) == Self.minute(segment.end)
                             draftEnd = same ? nil : Self.minute($0)
                         }),
-                    showDate: endShowsDate)
+                    showDate: endShowsDate, latest: Date())
             }
             if isEditing {
                 Button(action: apply) { Image(systemName: "checkmark.circle.fill") }
@@ -412,9 +261,19 @@ private struct SegmentRow: View {
         multiDay || (isNewestOfDay && !Calendar.current.isDateInToday(segment.start))
     }
 
-    private func timePicker(_ label: String, _ value: Binding<Date>, showDate: Bool) -> some View {
-        DatePicker(
-            label, selection: value,
+    /// A start must leave at least a minute before the end (or now, when running).
+    private var latestStart: Date {
+        let end = draftEnd ?? (isOpen ? Date() : segment.end)
+        return max(segment.start, Self.minute(end.addingTimeInterval(-1)))
+    }
+
+    /// Nothing can be placed after now; the last entry always runs up to now.
+    private func timePicker(
+        _ label: String, _ value: Binding<Date>, showDate: Bool, latest: Date
+    ) -> some View {
+        let earliest = model.state.historyStart
+        return DatePicker(
+            label, selection: value, in: earliest...max(earliest, latest),
             displayedComponents: showDate ? [.date, .hourAndMinute] : [.hourAndMinute]
         )
         .labelsHidden()
@@ -473,7 +332,7 @@ private struct SegmentRow: View {
         let start = draftStart ?? segment.start
         let end = draftEnd ?? (isOpen ? Date() : segment.end)
         if end <= start { return "The end must be after the start." }
-        return "The new times must overlap the current ones. To place it elsewhere, use \"I switched to\"."
+        return "The new times must overlap the current ones. To place it elsewhere, shorten its neighbours and change the None they leave."
     }
 
     private func apply() {
@@ -493,15 +352,9 @@ private struct AdjustmentRow: View {
     let model: AppModel
     let adjustment: BalanceAdjustment
     let balanceAfter: Double
-    /// Colour of the segment the change was made in.
-    let stripe: Color
 
     var body: some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(stripe.opacity(0.5))
-                .frame(width: 5)
-                .frame(maxHeight: .infinity)
             HStack(spacing: 4) {
                 Image(systemName: "arrow.turn.down.right")
                     .foregroundStyle(.secondary)
