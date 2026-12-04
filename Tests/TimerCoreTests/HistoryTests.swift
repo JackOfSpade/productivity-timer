@@ -69,17 +69,101 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(s.balance(at: at(240)), (60 + 15) * 60, accuracy: 1e-9)
     }
 
-    func testMoveBoundary() throws {
-        var (s, _, _, _) = try makeState()
+    func testMoveStartBackOverwritesEarlierSegments() throws {
+        var (s, workout, study, _) = try makeState()
         try s.moveHistorySegment(startingAt: at(120), to: at(90), now: at(240))
         XCTAssertEqual(s.anchor, at(90))
         XCTAssertEqual(s.balance(at: at(240)), (45 + 37.5) * 60, accuracy: 1e-9)
-        // Clamped to the previous segment's start, which removes that segment.
+        // Before the history start it is clamped, so Study takes over everything.
         try s.moveHistorySegment(startingAt: at(90), to: at(-50), now: at(240))
-        XCTAssertEqual(s.timeline(at: at(240)).count, 1)
-        XCTAssertEqual(s.anchor, at(0))
-        // The first segment cannot move.
-        XCTAssertThrowsError(try s.moveHistorySegment(startingAt: at(0), to: at(5), now: at(240)))
+        XCTAssertEqual(s.timeline(at: at(240)).map(\.activity), [study])
+        XCTAssertFalse(s.history.contains { $0.activity == workout })
+    }
+
+    func testMoveStartLaterGivesTimeToPrevious() throws {
+        var (s, workout, study, _) = try makeState()
+        try s.moveHistorySegment(startingAt: at(120), to: at(150), now: at(240))
+        let tl = s.timeline(at: at(240))
+        XCTAssertEqual(tl.map(\.activity), [workout, study])
+        XCTAssertEqual(tl.map(\.start), [at(0), at(150)])
+    }
+
+    func testFirstSegmentStartLaterLeavesNone() throws {
+        var (s, workout, _, _) = try makeState()
+        try s.moveHistorySegment(startingAt: at(0), to: at(30), now: at(240))
+        let tl = s.timeline(at: at(240))
+        XCTAssertEqual(tl.map(\.activity.id), [Activity.noneID, workout.id, tl[2].activity.id])
+        XCTAssertEqual(s.balance(at: at(240)), (45 + 30) * 60, accuracy: 1e-9)
+    }
+
+    func testEndLaterOverwritesFollowingSegments() throws {
+        // Workout 0–60, Sleep 60–90, Study 90–now; extend Workout's end to 100.
+        var (s, workout, study, sleep) = try makeState()
+        try s.insertHistorySwitch(at: at(60), to: sleep.id, now: at(240))
+        try s.insertHistorySwitch(at: at(90), to: study.id, now: at(240))
+        try s.setHistorySegmentTimes(startingAt: at(0), start: nil, end: at(100), now: at(240))
+        let tl = s.timeline(at: at(240))
+        XCTAssertEqual(tl.map(\.activity), [workout, study])
+        XCTAssertEqual(tl.map(\.start), [at(0), at(100)])
+        XCTAssertEqual(s.activeID, study.id)
+    }
+
+    func testEndEarlierGivesTimeToNext() throws {
+        var (s, workout, study, _) = try makeState()
+        try s.setHistorySegmentTimes(startingAt: at(0), start: nil, end: at(60), now: at(240))
+        let tl = s.timeline(at: at(240))
+        XCTAssertEqual(tl.map(\.activity), [workout, study])
+        XCTAssertEqual(tl.map(\.start), [at(0), at(60)])
+        XCTAssertEqual(s.balance(at: at(240)), (30 + 45) * 60, accuracy: 1e-9)
+    }
+
+    func testEndingRunningSegmentEarlyStopsIt() throws {
+        var (s, workout, study, _) = try makeState()
+        try s.setHistorySegmentTimes(startingAt: at(120), start: nil, end: at(180), now: at(240))
+        let tl = s.timeline(at: at(240))
+        XCTAssertEqual(tl.map(\.activity.id), [workout.id, study.id, Activity.noneID])
+        XCTAssertEqual(s.activeID, Activity.noneID)
+        XCTAssertEqual(s.anchor, at(180))
+        XCTAssertEqual(s.balance(at: at(300)), (60 + 15) * 60, accuracy: 1e-9)
+    }
+
+    func testEndExtendedToNowMakesSegmentRunning() throws {
+        var (s, workout, _, _) = try makeState()
+        try s.setHistorySegmentTimes(startingAt: at(0), start: nil, end: at(999), now: at(240))
+        XCTAssertEqual(s.timeline(at: at(240)).map(\.activity), [workout])
+        XCTAssertEqual(s.activeID, workout.id)
+    }
+
+    func testBothBoundsAtOnce() throws {
+        var (s, workout, study, sleep) = try makeState()
+        try s.insertHistorySwitch(at: at(60), to: sleep.id, now: at(240))  // W 0–60, Sl 60–120, St 120–
+        try s.setHistorySegmentTimes(startingAt: at(60), start: at(30), end: at(150), now: at(240))
+        let tl = s.timeline(at: at(240))
+        XCTAssertEqual(tl.map(\.activity), [workout, sleep, study])
+        XCTAssertEqual(tl.map(\.start), [at(0), at(30), at(150)])
+    }
+
+    func testInvalidTimesThrow() throws {
+        var (s, _, _, _) = try makeState()
+        let before = s
+        // End before start.
+        XCTAssertThrowsError(try s.setHistorySegmentTimes(
+            startingAt: at(0), start: at(50), end: at(40), now: at(240)))
+        // No overlap with the old range.
+        XCTAssertThrowsError(try s.setHistorySegmentTimes(
+            startingAt: at(0), start: at(130), end: at(140), now: at(240)))
+        XCTAssertThrowsError(try s.setHistorySegmentTimes(
+            startingAt: at(7), start: at(1), end: nil, now: at(240)))
+        XCTAssertEqual(s, before)
+    }
+
+    func testRunningSegmentCannotBecomeDeletedTask() throws {
+        var (s, workout, _, _) = try makeState()
+        try s.deleteTask(workout.id, at: at(240))  // Study stops; None runs from 240
+        let before = s
+        XCTAssertThrowsError(try s.setHistorySegmentTimes(
+            startingAt: at(0), start: nil, end: at(300), now: at(300)))
+        XCTAssertEqual(s, before)
     }
 
     func testDeletedTaskKeepsRatioInHistory() throws {

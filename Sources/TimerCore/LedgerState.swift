@@ -293,24 +293,79 @@ extension LedgerState {
         normalizeHistory()
     }
 
-    /// Moves the boundary between the segment starting at `start` and the one before
-    /// it. The new start is clamped between the previous segment's start and this
-    /// segment's end; a neighbour shrunk to nothing is removed.
+    /// Moves the start of the segment starting at `start`. See `setHistorySegmentTimes`.
     public mutating func moveHistorySegment(
         startingAt start: Date, to newStart: Date, now: Date
     ) throws {
-        let segments = timeline(at: now)
-        guard let i = segments.firstIndex(where: { $0.start == start }), i > 0 else {
+        try setHistorySegmentTimes(startingAt: start, start: newStart, end: nil, now: now)
+    }
+
+    /// Gives the segment starting at `start` new bounds; nil keeps a bound as it is
+    /// (for the running segment, a nil end keeps it running).
+    ///
+    /// - Growing over neighbours overwrites them; segments covered completely disappear.
+    /// - Shrinking hands the freed time to the neighbour on that side: the previous
+    ///   segment for a later start, the next one for an earlier end. With no neighbour
+    ///   (history start, or ending the running segment early) the time becomes None.
+    /// - Bounds are clamped to the retained history and to now. The new range must
+    ///   overlap the old one; use `insertHistorySwitch` to place an activity elsewhere.
+    public mutating func setHistorySegmentTimes(
+        startingAt start: Date, start newStart: Date?, end newEnd: Date?, now: Date
+    ) throws {
+        var segs = timeline(at: now)
+        guard let i = segs.firstIndex(where: { $0.start == start }) else {
             throw LedgerError.invalidHistoryEdit
         }
-        let clamped = min(max(newStart, segments[i - 1].start), segments[i].end)
-        if i == segments.count - 1 {
-            anchor = clamped
-        } else {
-            history[i].start = clamped
+        let seg = segs[i]
+        let limit = segs[segs.count - 1].end
+        let s = max(newStart ?? seg.start, historyStart)
+        let e = min(newEnd ?? seg.end, limit)
+        guard s < e, s < seg.end, e > seg.start else { throw LedgerError.invalidHistoryEdit }
+        let previous = i > 0 ? segs[i - 1].activity : Activity.none
+        let next = i < segs.count - 1 ? segs[i + 1].activity : Activity.none
+
+        if s > seg.start { segs = Self.paint(segs, from: seg.start, to: s, with: previous) }
+        if e < seg.end { segs = Self.paint(segs, from: e, to: seg.end, with: next) }
+        segs = Self.paint(segs, from: s, to: e, with: seg.activity)
+        try applyTimeline(segs)
+    }
+
+    /// Replaces the timeline; the last segment becomes the running one, so its
+    /// activity must still exist.
+    private mutating func applyTimeline(_ segs: [HistorySegment]) throws {
+        guard let last = segs.last, activity(withID: last.activity.id) == last.activity else {
+            throw LedgerError.invalidHistoryEdit
         }
-        history[i - 1].end = clamped
+        history = Array(segs.dropLast())
+        anchor = last.start
+        activeID = last.activity.id
         normalizeHistory()
+    }
+
+    /// Assigns `[from, to)` to `activity`, cutting whatever was there.
+    static func paint(
+        _ segs: [HistorySegment], from a: Date, to b: Date, with activity: Activity
+    ) -> [HistorySegment] {
+        guard a < b else { return segs }
+        var out: [HistorySegment] = []
+        for seg in segs {
+            if seg.end <= a || seg.start >= b {
+                out.append(seg)
+                continue
+            }
+            if seg.start < a {
+                var left = seg
+                left.end = a
+                out.append(left)
+            }
+            if seg.end > b {
+                var right = seg
+                right.start = b
+                out.append(right)
+            }
+        }
+        out.append(HistorySegment(start: a, end: b, activity: activity))
+        return out.sorted { $0.start < $1.start }
     }
 
     public mutating func removeAdjustment(_ id: UUID) throws {

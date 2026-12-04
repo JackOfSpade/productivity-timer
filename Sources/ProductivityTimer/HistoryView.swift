@@ -16,11 +16,19 @@ struct HistoryPanel: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+                Button {
+                    model.undoHistoryEdit()
+                } label: {
+                    Label("Undo", systemImage: "arrow.uturn.backward")
+                }
+                .disabled(!model.canUndoHistory)
+                .keyboardShortcut("z", modifiers: .command)
+                .help("Undo the last history or balance edit (⌘Z)")
                 Button("Done", action: onDone)
             }
             HStack(spacing: 10) {
                 Color.clear.frame(width: 5, height: 1)
-                Text("Time").frame(width: 200, alignment: .leading)
+                Text("Time").frame(width: HistoryColumns.time, alignment: .leading)
                 Text("Activity").frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
                 Text("Duration").frame(width: 70, alignment: .trailing)
                 Text("Change").frame(width: 84, alignment: .trailing)
@@ -82,7 +90,6 @@ private struct HistoryList: View {
     }
 
     var body: some View {
-        let first = model.state.historyStart
         let segments = model.state.timeline(at: now)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8, pinnedViews: [.sectionHeaders]) {
@@ -90,7 +97,7 @@ private struct HistoryList: View {
                     Section {
                         VStack(spacing: 0) {
                             ForEach(Array(day.entries.enumerated()), id: \.element.id) { index, entry in
-                                entryView(entry, first: first)
+                                entryView(entry)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
                                     .background(index.isMultiple(of: 2) ? Color.primary.opacity(0.04) : .clear)
@@ -109,12 +116,12 @@ private struct HistoryList: View {
     }
 
     /// A segment row with the manual changes made during it listed beneath, newest first.
-    private func entryView(_ entry: HistoryEntry, first: Date) -> some View {
+    private func entryView(_ entry: HistoryEntry) -> some View {
         let stripe = ActivityColor.color(for: entry.segment.activity, in: model.state)
         return VStack(spacing: 2) {
             SegmentRow(
                 model: model, segment: entry.segment, isOpen: entry.isOpen,
-                isFirst: entry.segment.start == first, balanceAfter: entry.balanceAfter)
+                balanceAfter: entry.balanceAfter)
             ForEach(entry.adjustments.reversed()) { adj in
                 AdjustmentRow(
                     model: model, adjustment: adj.adjustment,
@@ -153,7 +160,7 @@ private struct DayHeader: View {
             Text(title)
                 .font(.headline)
                 .lineLimit(1)
-                .frame(width: 200 + 15, alignment: .leading)
+                .frame(width: HistoryColumns.time + 15, alignment: .leading)
             DayBar(model: model, day: day, segments: segments, now: now)
             VStack(alignment: .trailing, spacing: 0) {
                 if earned > 0 {
@@ -270,72 +277,177 @@ enum ActivityColor {
     }
 }
 
+enum HistoryColumns {
+    static let time: Double = 250
+}
+
+/// One segment. Start and end are edited as a draft, previewed, and applied with ✓,
+/// because growing a segment overwrites its neighbours.
 private struct SegmentRow: View {
     let model: AppModel
     let segment: HistorySegment
     let isOpen: Bool
-    let isFirst: Bool
     let balanceAfter: Double
 
+    @State private var draftStart: Date?
+    @State private var draftEnd: Date?
+
+    private var isEditing: Bool { draftStart != nil || draftEnd != nil }
+
     var body: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(ActivityColor.color(for: segment.activity, in: model.state))
-                .frame(width: 5)
-                .frame(maxHeight: .infinity)
-            HStack(spacing: 4) {
-                if isFirst {
-                    Text(segment.start, format: .dateTime.hour().minute())
-                        .help("Start of the editable history")
-                } else {
-                    DatePicker(
-                        "Start",
-                        selection: Binding(
-                            get: { segment.start },
-                            set: { model.moveHistorySegment(startingAt: segment.start, to: $0) }
-                        ),
-                        displayedComponents: [.hourAndMinute]
-                    )
-                    .labelsHidden()
-                    .help("Move when this started")
-                }
-                Text("–")
-                if isOpen {
-                    Text("now").bold()
-                } else if Calendar.current.isDate(segment.end, inSameDayAs: segment.start) {
-                    Text(segment.end, format: .dateTime.hour().minute())
-                } else {
-                    Text(segment.end, format: .dateTime.weekday(.abbreviated).hour().minute())
-                }
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(ActivityColor.color(for: segment.activity, in: model.state))
+                    .frame(width: 5)
+                    .frame(maxHeight: .infinity)
+                timeEditor
+                    .frame(width: HistoryColumns.time, alignment: .leading)
+
+                ActivityPicker(
+                    model: model,
+                    selection: Binding(
+                        get: { segment.activity.id },
+                        set: { id in
+                            guard id != segment.activity.id else { return }
+                            model.setHistoryActivity(id, forSegmentStarting: segment.start)
+                        }
+                    ),
+                    extra: model.state.activity(withID: segment.activity.id) == segment.activity
+                        ? nil : segment.activity
+                )
+                .frame(minWidth: 140, maxWidth: .infinity)
+
+                Text(DurationFormat.format(segment.duration))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 70, alignment: .trailing)
+                Text(DurationFormat.signed(segment.delta))
+                    .foregroundStyle(segment.delta < 0 ? .red : (segment.delta > 0 ? .green : .secondary))
+                    .frame(width: 84, alignment: .trailing)
+                Text(TimeFormat.format(balanceAfter))
+                    .bold()
+                    .frame(width: 84, alignment: .trailing)
             }
-            .frame(width: 200, alignment: .leading)
-
-            ActivityPicker(
-                model: model,
-                selection: Binding(
-                    get: { segment.activity.id },
-                    set: { id in
-                        guard id != segment.activity.id else { return }
-                        model.setHistoryActivity(id, forSegmentStarting: segment.start)
-                    }
-                ),
-                extra: model.state.activity(withID: segment.activity.id) == segment.activity
-                    ? nil : segment.activity
-            )
-            .frame(minWidth: 140, maxWidth: .infinity)
-
-            Text(DurationFormat.format(segment.duration))
-                .foregroundStyle(.secondary)
-                .frame(width: 70, alignment: .trailing)
-            Text(DurationFormat.signed(segment.delta))
-                .foregroundStyle(segment.delta < 0 ? .red : (segment.delta > 0 ? .green : .secondary))
-                .frame(width: 84, alignment: .trailing)
-            Text(TimeFormat.format(balanceAfter))
-                .bold()
-                .frame(width: 84, alignment: .trailing)
+            .frame(minHeight: 26)
+            if isEditing {
+                preview
+                    .font(.caption)
+                    .padding(.leading, 15)
+            }
         }
         .monospacedDigit()
-        .frame(minHeight: 26)
+        .padding(isEditing ? 4 : 0)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(Color.accentColor, lineWidth: isEditing ? 1.5 : 0)
+        )
+        // Not `segment` itself: the running segment's end moves every tick.
+        .onChange(of: segment.start) { cancel() }
+        .onChange(of: segment.activity) { cancel() }
+    }
+
+    private var timeEditor: some View {
+        HStack(spacing: 4) {
+            timePicker(
+                "Start",
+                Binding(
+                    get: { draftStart ?? segment.start },
+                    set: { draftStart = $0 == segment.start ? nil : $0 }))
+            Text("–")
+            if isOpen && draftEnd == nil {
+                Button("now") {
+                    // Start editing the end of the running segment from the current minute.
+                    let now = Date()
+                    draftEnd = Calendar.current.dateInterval(of: .minute, for: now)?.start ?? now
+                }
+                .buttonStyle(.borderless)
+                .bold()
+                .help("Set when this ended (the time after it becomes None)")
+            } else {
+                timePicker(
+                    "End",
+                    Binding(
+                        get: { draftEnd ?? segment.end },
+                        set: { draftEnd = !isOpen && $0 == segment.end ? nil : $0 }))
+            }
+            if isEditing {
+                Button(action: apply) { Image(systemName: "checkmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.accentColor)
+                    .disabled(result == nil)
+                    .keyboardShortcut(.defaultAction)
+                    .help("Apply (Return)")
+                Button(action: cancel) { Image(systemName: "arrow.uturn.backward.circle") }
+                    .buttonStyle(.borderless)
+                    .help("Discard this change")
+            }
+        }
+    }
+
+    private func timePicker(_ label: String, _ value: Binding<Date>) -> some View {
+        let multiDay = !Calendar.current.isDate(segment.start, inSameDayAs: segment.end)
+        return DatePicker(
+            label, selection: value,
+            displayedComponents: multiDay ? [.date, .hourAndMinute] : [.hourAndMinute]
+        )
+        .labelsHidden()
+        .help(label == "Start" ? "When this started" : "When this ended")
+    }
+
+    /// The state the draft would produce, or nil if it is not a valid edit.
+    private var result: LedgerState? {
+        var copy = model.state
+        do {
+            try copy.setHistorySegmentTimes(
+                startingAt: segment.start, start: draftStart, end: draftEnd, now: Date())
+            return copy
+        } catch {
+            return nil
+        }
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if let next = result {
+            let now = Date()
+            let before = model.state.balance(at: now)
+            let after = next.balance(at: now)
+            let removed = removedCount(next, now: now)
+            HStack(spacing: 6) {
+                Text("Balance \(TimeFormat.format(before)) → \(TimeFormat.format(after))")
+                if removed > 0 {
+                    Text("· replaces \(removed) \(removed == 1 ? "entry" : "entries")")
+                        .foregroundStyle(.orange)
+                }
+                if isOpen, draftEnd != nil, segment.activity.kind != .none {
+                    Text("· stops it; None runs after").foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            Text("End must be after start, and the new times must overlap the current ones.")
+                .foregroundStyle(.red)
+        }
+    }
+
+    /// Other segments that would disappear entirely.
+    private func removedCount(_ next: LedgerState, now: Date) -> Int {
+        let after = next.timeline(at: now)
+        return model.state.timeline(at: now).filter { old in
+            old.start != segment.start
+                && !after.contains { $0.activity == old.activity && $0.start < old.end && $0.end > old.start }
+        }.count
+    }
+
+    private func apply() {
+        guard result != nil else { return }
+        let start = draftStart, end = draftEnd
+        cancel()
+        model.setHistorySegmentTimes(startingAt: segment.start, start: start, end: end)
+    }
+
+    private func cancel() {
+        draftStart = nil
+        draftEnd = nil
     }
 }
 
@@ -358,7 +470,7 @@ private struct AdjustmentRow: View {
                 Text(adjustment.at, format: .dateTime.hour().minute())
             }
             .padding(.leading, 12)
-            .frame(width: 200, alignment: .leading)
+            .frame(width: HistoryColumns.time, alignment: .leading)
             HStack(spacing: 6) {
                 Image(systemName: "pencil")
                 Text("Balance set manually")

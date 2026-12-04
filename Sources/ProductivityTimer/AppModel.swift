@@ -10,6 +10,10 @@ final class AppModel {
     /// Clock used for display. Only advances while the balance is changing.
     private(set) var now: Date
     private(set) var lastError: String?
+    /// States before recent history edits (newest last). Cleared by any other change,
+    /// so undo never reverts a task switch.
+    private(set) var historyUndo: [LedgerState] = []
+    static let maxUndo = 50
 
     @ObservationIgnored private let store: StateStore
     @ObservationIgnored private let log: AppLogger
@@ -137,7 +141,7 @@ final class AppModel {
             log.warning("setBalance rejected: \(hint) (input \"\(text)\")", category: "model")
             return hint
         }
-        return message(for: mutate("setBalance") { state, now in
+        return message(for: mutate("setBalance", undoable: true) { state, now in
             try state.setBalance(seconds, at: now)
         } describe: { _ in "balance set to \(seconds) seconds" })
     }
@@ -163,10 +167,26 @@ final class AppModel {
         }
     }
 
-    func moveHistorySegment(startingAt start: Date, to newStart: Date) {
-        historyEdit("moveHistorySegment") { state, now in
-            try state.moveHistorySegment(startingAt: start, to: newStart, now: now)
-        } describe: { _ in "history: segment at \(start) moved to \(newStart)" }
+    /// nil keeps a bound; a nil end keeps the running segment running.
+    func setHistorySegmentTimes(startingAt start: Date, start newStart: Date?, end newEnd: Date?) {
+        historyEdit("setHistorySegmentTimes") { state, now in
+            try state.setHistorySegmentTimes(
+                startingAt: start, start: newStart, end: newEnd, now: now)
+        } describe: { _ in
+            "history: segment at \(start) set to \(newStart.map { "\($0)" } ?? "same start") – \(newEnd.map { "\($0)" } ?? "same end")"
+        }
+    }
+
+    var canUndoHistory: Bool { !historyUndo.isEmpty }
+
+    func undoHistoryEdit() {
+        guard let previous = historyUndo.popLast() else { return }
+        let before = balanceDescription
+        state = previous
+        now = Date()
+        log.info("history: undo; balance \(before) -> \(balanceDescription)", category: "model")
+        persist()
+        updateTicker()
     }
 
     func removeAdjustment(_ id: UUID) {
@@ -181,7 +201,7 @@ final class AppModel {
         describe: (LedgerState) -> String
     ) {
         let before = balanceDescription
-        if let error = mutate(action, change, describe: { next in
+        if let error = mutate(action, undoable: true, change, describe: { next in
             "\(describe(next)); balance \(before) -> \(String(format: "%.1f", next.balance(at: Date())))"
         }) {
             lastError = message(for: error) ?? "Could not edit history."
@@ -199,6 +219,7 @@ final class AppModel {
     @discardableResult
     private func mutate(
         _ action: String,
+        undoable: Bool = false,
         _ change: (inout LedgerState, Date) throws -> Void,
         describe: (LedgerState) -> String
     ) -> Error? {
@@ -213,6 +234,12 @@ final class AppModel {
         }
         now = timestamp
         guard next != state else { return nil }
+        if undoable {
+            historyUndo.append(state)
+            if historyUndo.count > Self.maxUndo { historyUndo.removeFirst() }
+        } else if !historyUndo.isEmpty {
+            historyUndo.removeAll()
+        }
         state = next
         log.info(describe(next), category: "model")
         persist()
