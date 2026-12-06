@@ -62,4 +62,27 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(RatioFormat.parse("+3"), 3)
         XCTAssertEqual(RatioFormat.parse("2."), 2)
     }
+
+    func testRatioFormatValue() {
+        XCTAssertEqual(RatioFormat.formatValue(0.5), "0.5")
+        XCTAssertEqual(RatioFormat.formatValue(-1.25), "-1.25")
+        XCTAssertEqual(RatioFormat.formatValue(-0.00001), "0")
+        XCTAssertEqual(RatioFormat.formatValue(1.123456), "1.1235")
+        XCTAssertEqual(RatioFormat.formatValue(.nan), "?")
+    }
+
+    func testRatioParseAcceptsDisplayPrefix() {
+        XCTAssertEqual(RatioFormat.parse("1 : 0.25"), 0.25)
+        XCTAssertEqual(RatioFormat.parse("1:0.25"), 0.25)
+        XCTAssertEqual(RatioFormat.parse(" 1 :  -2 "), -2)
+        XCTAssertEqual(RatioFormat.parse("1 :+3"), 3)
+        XCTAssertEqual(RatioFormat.parse("1:1"), 1)
+        for bad in ["2 : 0.5", ": 0.5", "1 : ", "1:", "1 : 1 : 2", "1 : abc", "1 0", "1 : 1001", "1 : - 2", "11 : 2", "1 : ?"] {
+            XCTAssertNil(RatioFormat.parse(bad), "should reject \(bad)")
+        }
+        for r in [0.25, -1.25, 1000, 0, 1.1235] {
+            XCTAssertEqual(RatioFormat.parse(RatioFormat.format(r)), r)
+            XCTAssertEqual(RatioFormat.parse(RatioFormat.formatValue(r)), r)
+        }
+    }
 }

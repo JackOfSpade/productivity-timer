@@ -379,7 +379,7 @@ struct TaskEditForm: View {
         self.activity = activity
         self.onClose = onClose
         _name = State(initialValue: activity.name)
-        _ratio = State(initialValue: RatioFormat.format(activity.ratio))
+        _ratio = State(initialValue: RatioFormat.formatValue(activity.ratio))
     }
 
     private var canSave: Bool {

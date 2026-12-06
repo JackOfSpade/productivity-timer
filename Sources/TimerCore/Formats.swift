@@ -54,17 +54,29 @@ public enum RatioFormat {
         .precision(.fractionLength(0...4))
         .grouping(.never)
 
-    public static func format(_ r: Double) -> String {
-        guard r.isFinite else { return "1 : ?" }
+    /// Just the number, without the "1 : " prefix ("?" when not finite).
+    public static func formatValue(_ r: Double) -> String {
+        guard r.isFinite else { return "?" }
         var str = r.formatted(style)
         if str == "-0" { str = "0" }
-        return "1 : \(str)"
+        return str
     }
 
-    /// Accepts a plain decimal (`[+|-]digits[.digits]`) within the allowed ratio range.
+    public static func format(_ r: Double) -> String {
+        "1 : \(formatValue(r))"
+    }
+
+    /// Accepts a plain decimal (`[+|-]digits[.digits]`) within the allowed ratio range,
+    /// optionally preceded by the display prefix `1 :` (any whitespace around the colon).
     /// Rejects forms `Double.init` would otherwise accept, such as hex, exponents, or "inf".
     public static func parse(_ text: String) -> Double? {
-        let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.first == "1" {
+            let rest = s.dropFirst().drop(while: { $0.isWhitespace })
+            if rest.first == ":" {
+                s = String(rest.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
         var body = Substring(s)
         if body.first == "-" || body.first == "+" { body.removeFirst() }
         let pieces = body.split(separator: ".", omittingEmptySubsequences: false)
