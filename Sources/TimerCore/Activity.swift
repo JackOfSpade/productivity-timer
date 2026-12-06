@@ -4,7 +4,7 @@ public enum ActivityKind: String, Codable, Sendable {
     case countdown, none, task
 }
 
-public struct Activity: Codable, Identifiable, Equatable, Sendable {
+public struct Activity: Codable, Identifiable, Hashable, Sendable {
     public let id: UUID
     public let name: String
     public let ratio: Double
@@ -51,5 +51,6 @@ public struct Activity: Codable, Identifiable, Equatable, Sendable {
 }
 
 public enum LedgerError: Error, Equatable {
-    case emptyName, invalidRatio, invalidBalance, cannotDeleteBuiltIn, unknownActivity, invalidHistoryEdit
+    case emptyName, invalidRatio, invalidBalance, cannotDeleteBuiltIn, cannotEditBuiltIn
+    case unknownActivity, invalidHistoryEdit
 }

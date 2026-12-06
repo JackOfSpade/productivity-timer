@@ -125,6 +125,21 @@ final class AppModel {
         })
     }
 
+    /// Returns a user-facing error message, or nil on success.
+    func editTask(id: UUID, name: String, ratioText: String) -> String? {
+        guard let ratio = RatioFormat.parse(ratioText) else {
+            log.warning("editTask rejected: \(AppModel.ratioHint) (input \"\(ratioText)\")", category: "model")
+            return AppModel.ratioHint
+        }
+        let old = state.tasks.first { $0.id == id }
+        return message(for: mutate("editTask") { state, now in
+            try state.editTask(id, name: name, ratio: ratio, at: now)
+        } describe: { next in
+            let newName = next.tasks.first { $0.id == id }?.name ?? name
+            return "edited task (\(id)) name \"\(old?.name ?? "?")\" -> \"\(newName)\", ratio \(old?.ratio ?? 0) -> \(ratio)"
+        })
+    }
+
     func deleteTask(id: UUID) {
         let name = state.tasks.first { $0.id == id }?.name ?? "?"
         if let error = mutate("deleteTask", { state, now in
@@ -273,6 +288,7 @@ final class AppModel {
         case .invalidRatio: return AppModel.ratioHint
         case .invalidBalance: return "Balance must be a finite time."
         case .cannotDeleteBuiltIn: return "Built-in activities cannot be deleted."
+        case .cannotEditBuiltIn: return "Built-in activities cannot be edited."
         case .unknownActivity: return "That task no longer exists."
         case .invalidHistoryEdit: return "That history entry changed; try again."
         case nil: return error.localizedDescription

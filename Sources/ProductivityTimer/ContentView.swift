@@ -365,12 +365,68 @@ struct AddTaskForm: View {
     }
 }
 
+/// Popover form for editing a task's name and ratio.
+struct TaskEditForm: View {
+    let model: AppModel
+    let activity: Activity
+    let onClose: () -> Void
+    @State private var name: String
+    @State private var ratio: String
+    @State private var error: String?
+
+    init(model: AppModel, activity: Activity, onClose: @escaping () -> Void) {
+        self.model = model
+        self.activity = activity
+        self.onClose = onClose
+        _name = State(initialValue: activity.name)
+        _ratio = State(initialValue: RatioFormat.format(activity.ratio))
+    }
+
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && RatioFormat.parse(ratio) != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Task name", text: $name)
+                .onSubmit(save)
+            TextField("Ratio (free min per min)", text: $ratio)
+                .onSubmit(save)
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", action: onClose)
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSave)
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+    }
+
+    private func save() {
+        guard canSave else { return }
+        if let err = model.editTask(id: activity.id, name: name, ratioText: ratio) {
+            error = err
+        } else {
+            error = nil
+            onClose()
+        }
+    }
+}
+
 struct TaskTile: View {
     let model: AppModel
     let activity: Activity
     let fontSize: Double
     let inset: Double
     let onDelete: () -> Void
+    @State private var isEditing = false
 
     private var isDeletable: Bool { activity.id != Activity.none.id }
 
@@ -418,8 +474,26 @@ struct TaskTile: View {
                 .zIndex(1)
                 .accessibilityLabel("Delete \(activity.name)")
                 .help("Delete \(activity.name)")
+                Button {
+                    isEditing = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(4)
+                .padding(.trailing, 28)
+                .zIndex(1)
+                .accessibilityLabel("Edit \(activity.name)")
+                .help("Edit \(activity.name)")
             }
+                .popover(isPresented: $isEditing, arrowEdge: .bottom) {
+                    TaskEditForm(model: model, activity: activity) { isEditing = false }
+                }
                 .contextMenu {
+                    Button("Edit…") { isEditing = true }
                     Button("Delete", role: .destructive) { onDelete() }
                 }
         } else {

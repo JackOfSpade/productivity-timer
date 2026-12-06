@@ -138,6 +138,36 @@ public struct LedgerState: Codable, Equatable, Sendable {
         return task
     }
 
+    /// Changes a user task's name and ratio. Nothing is modified when an error is thrown.
+    ///
+    /// - A ratio change on the running task settles at `now`, so earlier time keeps the
+    ///   old ratio and later time earns at the new one.
+    /// - A rename also renames the task's history segments; each keeps the ratio it
+    ///   was recorded with.
+    public mutating func editTask(
+        _ id: UUID, name: String, ratio: Double, at now: Date
+    ) throws {
+        guard !Activity.isBuiltIn(id) else { throw LedgerError.cannotEditBuiltIn }
+        guard let index = tasks.firstIndex(where: { $0.id == id }) else {
+            throw LedgerError.unknownActivity
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw LedgerError.emptyName }
+        guard Activity.isValidRatio(ratio) else { throw LedgerError.invalidRatio }
+
+        let old = tasks[index]
+        if activeID == id && old.ratio != ratio {
+            settle(at: now)
+        }
+        tasks[index] = Activity(id: id, name: trimmed, ratio: ratio, kind: .task)
+        for i in history.indices where history[i].activity.id == id {
+            let seg = history[i].activity
+            history[i].activity = Activity(
+                id: id, name: trimmed, ratio: seg.ratio, kind: seg.kind)
+        }
+        normalizeHistory()
+    }
+
     public mutating func deleteTask(_ id: UUID, at now: Date) throws {
         guard !Activity.isBuiltIn(id) else { throw LedgerError.cannotDeleteBuiltIn }
         guard let index = tasks.firstIndex(where: { $0.id == id }) else {

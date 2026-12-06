@@ -163,10 +163,10 @@ private struct SegmentRow: View {
                 ActivityPicker(
                     model: model,
                     selection: Binding(
-                        get: { segment.activity.id },
-                        set: { id in
-                            guard id != segment.activity.id else { return }
-                            model.setHistoryActivity(id, forSegmentStarting: segment.start)
+                        get: { segment.activity },
+                        set: { activity in
+                            guard activity != segment.activity else { return }
+                            model.setHistoryActivity(activity.id, forSegmentStarting: segment.start)
                         }
                     ),
                     extra: model.state.activity(withID: segment.activity.id) == segment.activity
@@ -390,24 +390,35 @@ private struct AdjustmentRow: View {
     }
 }
 
-/// Picks from the existing activities. `extra` adds a snapshot no longer in the
-/// task list (a deleted task) so a segment can keep showing it.
+/// Picks from the existing activities, selecting by `Activity` snapshot so a segment
+/// recorded with a superseded ratio differs from the task's current entry. `extra`
+/// adds the segment's own snapshot when it is not a current activity: a deleted task
+/// ("deleted") or a task whose ratio has since been edited ("earlier ratio"). Choosing
+/// the current task adopts its current ratio.
 private struct ActivityPicker: View {
     let model: AppModel
-    @Binding var selection: UUID
+    @Binding var selection: Activity
     let extra: Activity?
 
     var body: some View {
         Picker("Activity", selection: $selection) {
             ForEach(model.state.allActivities) { activity in
-                Text(label(activity)).tag(activity.id)
+                Text(label(activity)).tag(activity)
             }
             if let extra {
                 Divider()
-                Text("\(extra.name) (deleted, \(RatioFormat.format(extra.ratio)))").tag(extra.id)
+                Text(extraLabel(extra)).tag(extra)
             }
         }
         .labelsHidden()
+    }
+
+    private func extraLabel(_ a: Activity) -> String {
+        let ratio = RatioFormat.format(a.ratio)
+        if model.state.activity(withID: a.id) == nil {
+            return "\(a.name) (deleted, \(ratio))"
+        }
+        return "\(a.name)  \(ratio) (earlier ratio)"
     }
 
     private func label(_ a: Activity) -> String {
