@@ -140,6 +140,19 @@ final class AppModel {
         })
     }
 
+    /// Reorders user tasks without changing their timing or ledger history.
+    func reorderTasks(ids: [UUID]) {
+        guard ids.count == state.tasks.count,
+              Set(ids).count == ids.count,
+              Set(ids) == Set(state.tasks.map(\.id))
+        else { return }
+
+        mutate("reorderTasks") { state, _ in
+            let tasksByID = Dictionary(uniqueKeysWithValues: state.tasks.map { ($0.id, $0) })
+            state.tasks = ids.compactMap { tasksByID[$0] }
+        } describe: { _ in "reordered tasks" }
+    }
+
     func deleteTask(id: UUID) {
         let name = state.tasks.first { $0.id == id }?.name ?? "?"
         if let error = mutate("deleteTask", { state, now in

@@ -119,37 +119,168 @@ struct ContentView: View {
                 HistoryPanel(model: model) { showingHistory = false }
                     .frame(width: width, height: gridH)
             } else if fit.side >= Self.minSide {
-                tileGrid(tiles, columns: fit.columns, side: fit.side, fontSize: s)
+                TaskGridView(
+                    model: model,
+                    columns: fit.columns,
+                    side: fit.side,
+                    fontSize: s,
+                    onDelete: { pendingDelete = $0 }
+                )
                     .frame(width: width, height: gridH)
             } else {
                 let columns = max(1, Int((width + Self.spacing) / (Self.minSide + Self.spacing)))
                 ScrollView {
-                    tileGrid(tiles, columns: columns, side: Self.minSide, fontSize: s)
+                    TaskGridView(
+                        model: model,
+                        columns: columns,
+                        side: Self.minSide,
+                        fontSize: s,
+                        onDelete: { pendingDelete = $0 }
+                    )
                         .frame(maxWidth: .infinity)
                 }
                 .frame(width: width, height: gridH)
             }
         }
     }
+}
 
-    private func tileGrid(_ tiles: [Activity], columns: Int, side: Double, fontSize: Double) -> some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.fixed(side), spacing: Self.spacing), count: columns),
-            spacing: Self.spacing
-        ) {
-            ForEach(tiles) { tile in
+private struct TaskGridView: View {
+    let model: AppModel
+    let columns: Int
+    let side: Double
+    let fontSize: Double
+    let onDelete: (Activity) -> Void
+    @State private var dragOrder: [UUID]?
+    @State private var draggedTaskID: UUID?
+    @State private var recentlyDraggedTaskID: UUID?
+    @State private var dragLocation = CGPoint.zero
+    @State private var dragPointerOffset = CGSize.zero
+    @State private var taskTileFrames: [UUID: CGRect] = [:]
+
+    private static let spacing: Double = 8
+
+    private var orderedTasks: [Activity] {
+        guard let dragOrder else { return model.state.tasks }
+        let tasksByID = Dictionary(uniqueKeysWithValues: model.state.tasks.map { ($0.id, $0) })
+        let ordered = dragOrder.compactMap { tasksByID[$0] }
+        let orderedIDs = Set(dragOrder)
+        return ordered + model.state.tasks.filter { !orderedIDs.contains($0.id) }
+    }
+
+    var body: some View {
+        tileGrid(orderedTasks + [Activity.none])
+    }
+
+    private func tileGrid(_ tiles: [Activity]) -> some View {
+        ZStack(alignment: .topLeading) {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.fixed(side), spacing: Self.spacing), count: columns),
+                spacing: Self.spacing
+            ) {
+                ForEach(tiles) { tile in
+                    let taskTile = TaskTile(
+                        model: model,
+                        activity: tile,
+                        fontSize: fontSize,
+                        inset: max(12, side * 0.1),
+                        isSelectionSuppressed: draggedTaskID == tile.id || recentlyDraggedTaskID == tile.id,
+                        onDelete: { onDelete(tile) }
+                    )
+                        .frame(width: side, height: side)
+                    if tile.id == Activity.noneID {
+                        taskTile
+                    } else {
+                        taskTile
+                            .opacity(draggedTaskID == tile.id ? 0.12 : 1)
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(
+                                        key: TaskTileFramePreferenceKey.self,
+                                        value: [tile.id: proxy.frame(in: .named("taskGrid"))]
+                                    )
+                                }
+                            }
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 6, coordinateSpace: .named("taskGrid"))
+                                    .onChanged { value in
+                                        updateTaskDrag(tile.id, at: value.location)
+                                    }
+                                    .onEnded { _ in finishTaskDrag() }
+                            )
+                    }
+                }
+            }
+
+            if let draggedTaskID,
+               let draggedTask = model.state.tasks.first(where: { $0.id == draggedTaskID }) {
                 TaskTile(
                     model: model,
-                    activity: tile,
+                    activity: draggedTask,
                     fontSize: fontSize,
-                    inset: tileInset(side),
-                    onDelete: { pendingDelete = tile }
+                    inset: max(12, side * 0.1),
+                    isSelectionSuppressed: true,
+                    onDelete: {}
                 )
-                    .frame(width: side, height: side)
+                .frame(width: side, height: side)
+                .position(
+                    x: dragLocation.x - dragPointerOffset.width + side / 2,
+                    y: dragLocation.y - dragPointerOffset.height + side / 2
+                )
+                .scaleEffect(1.04)
+                .rotationEffect(.degrees(1.5))
+                .shadow(color: .black.opacity(0.3), radius: 12, x: 0, y: 6)
+                .allowsHitTesting(false)
+                .zIndex(2)
             }
+        }
+        .coordinateSpace(name: "taskGrid")
+        .onPreferenceChange(TaskTileFramePreferenceKey.self) { taskTileFrames = $0 }
+    }
+
+    private func updateTaskDrag(_ taskID: UUID, at location: CGPoint) {
+        if draggedTaskID == nil {
+            draggedTaskID = taskID
+            recentlyDraggedTaskID = taskID
+            dragOrder = model.state.tasks.map(\.id)
+            let origin = taskTileFrames[taskID]?.origin ?? location
+            dragPointerOffset = CGSize(width: location.x - origin.x, height: location.y - origin.y)
+        }
+        dragLocation = location
+        guard draggedTaskID == taskID,
+              let targetID = taskTileFrames.first(where: { $0.key != taskID && $0.value.contains(location) })?.key,
+              var ids = dragOrder,
+              let source = ids.firstIndex(of: taskID),
+              let destination = ids.firstIndex(of: targetID),
+              source != destination
+        else { return }
+
+        ids.move(
+            fromOffsets: IndexSet(integer: source),
+            toOffset: destination > source ? destination + 1 : destination
+        )
+        withAnimation(.snappy(duration: 0.18)) {
+            dragOrder = ids
         }
     }
 
+    private func finishTaskDrag() {
+        if let dragOrder {
+            model.reorderTasks(ids: dragOrder)
+        }
+        draggedTaskID = nil
+        dragOrder = nil
+        let finishedTaskID = recentlyDraggedTaskID
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            if recentlyDraggedTaskID == finishedTaskID {
+                recentlyDraggedTaskID = nil
+            }
+        }
+    }
+}
+
+extension ContentView {
     private func header(fontSize s: Double) -> some View {
         let isActive = model.state.active.kind == .countdown
         return HStack(spacing: 8) {
@@ -420,11 +551,20 @@ struct TaskEditForm: View {
     }
 }
 
+private struct TaskTileFramePreferenceKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 struct TaskTile: View {
     let model: AppModel
     let activity: Activity
     let fontSize: Double
     let inset: Double
+    let isSelectionSuppressed: Bool
     let onDelete: () -> Void
     @State private var isEditing = false
 
@@ -433,7 +573,9 @@ struct TaskTile: View {
     var body: some View {
         let isActive = model.state.activeID == activity.id
         let tile = Button {
-            model.select(id: activity.id)
+            if !isSelectionSuppressed {
+                model.select(id: activity.id)
+            }
         } label: {
             VStack(spacing: 4) {
                 Text(activity.name)
