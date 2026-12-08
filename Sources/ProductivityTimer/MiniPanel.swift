@@ -211,25 +211,56 @@ final class MiniPanelController {
     }
 }
 
+/// Rows of up to `columns` square tiles; a short last row hugs the trailing edge.
+/// One flat layout keeps each tile's identity while a drag moves it between rows.
+private struct MiniTileRows: Layout {
+    let columns: Int
+    let side: CGFloat
+    let spacing: CGFloat
+
+    func size(count: Int) -> CGSize {
+        guard count > 0 else { return .zero }
+        let rows = (count + columns - 1) / columns
+        return CGSize(
+            width: CGFloat(min(count, columns)) * (side + spacing) - spacing,
+            height: CGFloat(rows) * (side + spacing) - spacing)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        size(count: subviews.count)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        for (index, subview) in subviews.enumerated() {
+            let row = index / columns
+            let inRow = min(columns, subviews.count - row * columns)
+            let fromTrailing = CGFloat(inRow - index % columns)
+            subview.place(
+                at: CGPoint(
+                    x: bounds.maxX - fromTrailing * (side + spacing) + spacing,
+                    y: bounds.minY + CGFloat(row) * (side + spacing)),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: side, height: side))
+        }
+    }
+}
+
 /// Compact always-on-top copy of the tile grid: one small square per activity.
 struct MiniPanelView: View {
     let model: AppModel
     let controller: MiniPanelController
+    @State private var reorder = TileReorder()
 
     private static let side: CGFloat = 54
-    private static let spacing: CGFloat = 4
-    private static let maxColumns = 6
-
-    private var rows: [[Activity]] {
-        let all = model.state.allActivities
-        return stride(from: 0, to: all.count, by: Self.maxColumns).map {
-            Array(all[$0..<min($0 + Self.maxColumns, all.count)])
-        }
-    }
+    private static let gridSpace = "miniGrid"
+    private static let layout = MiniTileRows(columns: 6, side: side, spacing: 4)
 
     var body: some View {
         let hovering = controller.hovering
-        HStack(spacing: Self.spacing) {
+        let tiles = [Activity.countdown] + reorder.ordered(model.state.tasks) + [Activity.none]
+        HStack(spacing: Self.layout.spacing) {
             Image(systemName: "ellipsis")
                 .rotationEffect(.degrees(90))
                 .font(.system(size: 11, weight: .bold))
@@ -237,16 +268,31 @@ struct MiniPanelView: View {
                 .frame(width: 10)
                 .help("Drag to move")
                 .accessibilityHidden(true)
-            VStack(alignment: .trailing, spacing: Self.spacing) {
-                ForEach(rows, id: \.first?.id) { row in
-                    HStack(spacing: Self.spacing) {
-                        ForEach(row) { activity in
-                            MiniTile(model: model, activity: activity)
-                                .frame(width: Self.side, height: Self.side)
-                        }
+            Self.layout {
+                ForEach(tiles) { activity in
+                    let tile = MiniTile(
+                        model: model, activity: activity,
+                        isSelectionSuppressed: reorder.suppressesSelection(of: activity.id)
+                    )
+                    .frame(width: Self.side, height: Self.side)
+                    if activity.kind == .task {
+                        tile
+                            .opacity(reorder.draggedID == activity.id ? 0.12 : 1)
+                            .reportsTileFrame(activity.id, in: Self.gridSpace)
+                            // Dragging a task tile reorders it, here and in the main window.
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.gridSpace))
+                                    .onChanged { updateTaskDrag(activity.id, at: $0.location) }
+                                    .onEnded { _ in finishTaskDrag() }
+                            )
+                    } else {
+                        tile
                     }
                 }
             }
+            .overlay(alignment: .topLeading) { liftedTile(gridSize: Self.layout.size(count: tiles.count)) }
+            .coordinateSpace(name: Self.gridSpace)
+            .onPreferenceChange(TileFramePreferenceKey.self) { reorder.frames = $0 }
         }
         .padding(5)
         // Fully transparent pixels would let clicks fall through, so the backing is tinted.
@@ -274,17 +320,55 @@ struct MiniPanelView: View {
             controller.contentSizeChanged($0)
         }
     }
+
+    /// Copy of the dragged tile under the pointer, kept inside the grid so the panel's
+    /// edge does not clip it.
+    @ViewBuilder
+    private func liftedTile(gridSize: CGSize) -> some View {
+        if let id = reorder.draggedID, let task = model.state.tasks.first(where: { $0.id == id }) {
+            let center = reorder.liftedCenter(side: Self.side)
+            let half = Self.side / 2
+            MiniTile(model: model, activity: task, isSelectionSuppressed: true)
+                .frame(width: Self.side, height: Self.side)
+                .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+                .position(
+                    x: min(max(center.x, half), max(half, gridSize.width - half)),
+                    y: min(max(center.y, half), max(half, gridSize.height - half)))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func updateTaskDrag(_ taskID: UUID, at location: CGPoint) {
+        guard let order = reorder.drag(taskID, to: location, tasks: model.state.tasks) else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            reorder.order = order
+        }
+    }
+
+    private func finishTaskDrag() {
+        if let order = reorder.drop() {
+            model.reorderTasks(ids: order)
+        }
+        let finishedTaskID = reorder.recentID
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            reorder.clearRecent(finishedTaskID)
+        }
+    }
 }
 
 private struct MiniTile: View {
     let model: AppModel
     let activity: Activity
+    /// Set while the tile is being dragged, so the mouse-up does not switch task.
+    var isSelectionSuppressed = false
 
     var body: some View {
         let isActive = model.state.activeID == activity.id
         let isCountdown = activity.kind == .countdown
         let title = isCountdown ? "Free time" : activity.name
         Button {
+            guard !isSelectionSuppressed else { return }
             if isCountdown {
                 model.toggleCountdown()
             } else {
