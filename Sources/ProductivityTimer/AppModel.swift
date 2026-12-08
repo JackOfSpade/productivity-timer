@@ -6,6 +6,9 @@ import TimerCore
 @MainActor
 @Observable
 final class AppModel {
+    /// The one model shared by the main window, the menu bar and the mini panel.
+    static let shared = AppModel()
+
     private(set) var state: LedgerState
     /// Clock used for display. Only advances while the balance is changing.
     private(set) var now: Date

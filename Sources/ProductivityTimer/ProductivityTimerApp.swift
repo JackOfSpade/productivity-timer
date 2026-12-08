@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log.info(
             "app launched: version=\(version) os=\(os) pid=\(pid) log=\(path)",
             category: "app")
+        MiniPanelController.shared.start(model: .shared)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -32,7 +33,7 @@ struct ProductivityTimerApp: App {
     static let mainWindowTitle = "Productivity Timer"
 
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model = AppModel()
+    @State private var model = AppModel.shared
 
     var body: some Scene {
         Window(Self.mainWindowTitle, id: Self.mainWindowID) {
@@ -61,6 +62,7 @@ struct MenuLabel: View {
 
 struct MenuContent: View {
     let model: AppModel
+    private let miniPanel = MiniPanelController.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -76,6 +78,14 @@ struct MenuContent: View {
                 }
             }
         }
+        Divider()
+        Toggle(
+            "Show Mini Panel",
+            isOn: Binding(get: { miniPanel.isVisible }, set: { miniPanel.setVisible($0) }))
+        Toggle(
+            "Mini Panel Click-Through",
+            isOn: Binding(
+                get: { miniPanel.clickThrough }, set: { miniPanel.setClickThrough($0) }))
         Divider()
         Button("Open Window") {
             openWindow(id: ProductivityTimerApp.mainWindowID)
