@@ -6,11 +6,12 @@ import TimerCore
 struct HistoryPanel: View {
     let model: AppModel
     let onDone: () -> Void
+    @Environment(\.uiScale) private var s
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Text("History").font(.title2.bold())
+        VStack(alignment: .leading, spacing: 10 * s) {
+            HStack(spacing: 12 * s) {
+                Text("History").font(.system(size: 22 * s, weight: .bold))
                     .help("Changing history recalculates the balance. Shortening an entry leaves None, which you can change to another activity. The last 14 days can be edited; deleted tasks keep their ratio until replaced.")
                 Spacer()
                 Button {
@@ -18,21 +19,23 @@ struct HistoryPanel: View {
                 } label: {
                     Label("Undo", systemImage: "arrow.uturn.backward")
                 }
+                .buttonStyle(ScaledButtonStyle(scale: s))
                 .disabled(!model.canUndoHistory)
                 .keyboardShortcut("z", modifiers: .command)
                 .help("Undo the last history or balance edit (⌘Z)")
                 Button("Done", action: onDone)
+                    .buttonStyle(ScaledButtonStyle(prominent: true, scale: s))
             }
-            HStack(spacing: 10) {
-                Text("Time").frame(width: HistoryColumns.time, alignment: .leading)
-                Text("Activity").frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
-                Text("Duration").frame(width: 70, alignment: .trailing)
-                Text("Change").frame(width: 84, alignment: .trailing)
-                Text("Balance").frame(width: 84, alignment: .trailing)
+            HStack(spacing: 10 * s) {
+                Text("Time").frame(width: HistoryColumns.time * s, alignment: .leading)
+                Text("Activity").frame(minWidth: 140 * s, maxWidth: .infinity, alignment: .leading)
+                Text("Duration").frame(width: 70 * s, alignment: .trailing)
+                Text("Change").frame(width: 84 * s, alignment: .trailing)
+                Text("Balance").frame(width: 84 * s, alignment: .trailing)
             }
-            .font(.caption.bold())
+            .font(.system(size: 10 * s, weight: .bold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 8 * s)
             // Re-render periodically so the running segment's duration stays current
             // even when the model clock is idle.
             TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -48,6 +51,7 @@ struct HistoryPanel: View {
 private struct HistoryList: View {
     let model: AppModel
     let now: Date
+    @Environment(\.uiScale) private var s
 
     private struct Day: Identifiable {
         let start: Date
@@ -57,7 +61,7 @@ private struct HistoryList: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8, pinnedViews: [.sectionHeaders]) {
+            LazyVStack(alignment: .leading, spacing: 8 * s, pinnedViews: [.sectionHeaders]) {
                 ForEach(days()) { day in
                     Section {
                         VStack(spacing: 0) {
@@ -65,12 +69,12 @@ private struct HistoryList: View {
                                 entryView(
                                     entry, isNewest: index == 0,
                                     isOldest: index == day.entries.count - 1)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 8 * s)
+                                    .padding(.vertical, 4 * s)
                                     .background(index.isMultiple(of: 2) ? Color.primary.opacity(0.04) : .clear)
                             }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 8 * s))
                     } header: {
                         DayHeader(day: day.start)
                     }
@@ -82,7 +86,7 @@ private struct HistoryList: View {
 
     /// A segment row with the manual changes made during it listed beneath, newest first.
     private func entryView(_ entry: HistoryEntry, isNewest: Bool, isOldest: Bool) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 2 * s) {
             SegmentRow(
                 model: model, segment: entry.segment, isOpen: entry.isOpen,
                 balanceAfter: entry.balanceAfter,
@@ -114,14 +118,15 @@ private struct HistoryList: View {
 /// Day title, pinned above that day's rows.
 private struct DayHeader: View {
     let day: Date
+    @Environment(\.uiScale) private var s
 
     var body: some View {
         Text(title)
-            .font(.headline)
+            .font(.system(size: 13 * s, weight: .bold))
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
-            .padding(.horizontal, 8)
+            .padding(.vertical, 4 * s)
+            .padding(.horizontal, 8 * s)
             .background(.background)
     }
 
@@ -149,15 +154,16 @@ private struct SegmentRow: View {
 
     @State private var draftStart: Date?
     @State private var draftEnd: Date?
+    @Environment(\.uiScale) private var s
 
     private var isEditing: Bool { draftStart != nil || draftEnd != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 2 * s) {
+            HStack(spacing: 10 * s) {
                 timeEditor
                     // Rows whose pickers show dates take the room they need.
-                    .frame(minWidth: HistoryColumns.time, alignment: .leading)
+                    .frame(minWidth: HistoryColumns.time * s, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)
 
                 ActivityPicker(
@@ -172,30 +178,32 @@ private struct SegmentRow: View {
                     extra: model.state.activity(withID: segment.activity.id) == segment.activity
                         ? nil : segment.activity
                 )
-                .frame(minWidth: 140, maxWidth: .infinity)
+                .frame(minWidth: 140 * s, maxWidth: .infinity)
 
                 Text(DurationFormat.format(segment.duration))
                     .foregroundStyle(.secondary)
-                    .frame(width: 70, alignment: .trailing)
+                    .frame(width: 70 * s, alignment: .trailing)
                 Text(DurationFormat.signed(segment.delta))
                     .foregroundStyle(segment.delta < 0 ? .red : (segment.delta > 0 ? .green : .secondary))
-                    .frame(width: 84, alignment: .trailing)
+                    .frame(width: 84 * s, alignment: .trailing)
                 Text(TimeFormat.format(balanceAfter))
                     .bold()
-                    .frame(width: 84, alignment: .trailing)
+                    .frame(width: 84 * s, alignment: .trailing)
             }
-            .frame(minHeight: 26)
+            .font(.system(size: 13 * s))
+            .controlSize(s.controlSize)
+            .frame(minHeight: 26 * s)
             if isEditing {
                 preview
-                    .font(.caption)
-                    .padding(.leading, 4)
+                    .font(.system(size: 11 * s))
+                    .padding(.leading, 4 * s)
             }
         }
         .monospacedDigit()
-        .padding(isEditing ? 4 : 0)
+        .padding(isEditing ? 4 * s : 0)
         .background(
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.accentColor, lineWidth: isEditing ? 1.5 : 0)
+            RoundedRectangle(cornerRadius: 6 * s)
+                .stroke(Color.accentColor, lineWidth: isEditing ? 1.5 * s : 0)
         )
         // Not `segment` itself: the running segment's end moves every tick.
         .onChange(of: segment.start) { cancel() }
@@ -203,7 +211,7 @@ private struct SegmentRow: View {
     }
 
     private var timeEditor: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 4 * s) {
             timePicker(
                 "Start",
                 Binding(
@@ -272,12 +280,9 @@ private struct SegmentRow: View {
         _ label: String, _ value: Binding<Date>, showDate: Bool, latest: Date
     ) -> some View {
         let earliest = model.state.historyStart
-        return DatePicker(
-            label, selection: value, in: earliest...max(earliest, latest),
-            displayedComponents: showDate ? [.date, .hourAndMinute] : [.hourAndMinute]
-        )
-        .labelsHidden()
-        .help(label == "Start" ? "When this started" : "When this ended")
+        return ScaledTimeField(
+            value: value, range: earliest...max(earliest, latest), showDate: showDate, scale: s)
+            .help(label == "Start" ? "When this started" : "When this ended")
     }
 
     /// The state the draft would produce, or nil if it is not a valid edit.
@@ -352,17 +357,18 @@ private struct AdjustmentRow: View {
     let model: AppModel
     let adjustment: BalanceAdjustment
     let balanceAfter: Double
+    @Environment(\.uiScale) private var s
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 4) {
+        HStack(spacing: 10 * s) {
+            HStack(spacing: 4 * s) {
                 Image(systemName: "arrow.turn.down.right")
                     .foregroundStyle(.secondary)
                 Text(adjustment.at, format: .dateTime.hour().minute())
             }
-            .padding(.leading, 12)
-            .frame(width: HistoryColumns.time, alignment: .leading)
-            HStack(spacing: 6) {
+            .padding(.leading, 12 * s)
+            .frame(width: HistoryColumns.time * s, alignment: .leading)
+            HStack(spacing: 6 * s) {
                 switch adjustment.kind {
                 case .manual:
                     Image(systemName: "pencil")
@@ -385,18 +391,18 @@ private struct AdjustmentRow: View {
                 }
             }
             .foregroundStyle(.secondary)
-            .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
-            Color.clear.frame(width: 70)
+            .frame(minWidth: 140 * s, maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: 70 * s)
             Text(DurationFormat.signed(adjustment.delta))
                 .foregroundStyle(.secondary)
-                .frame(width: 84, alignment: .trailing)
+                .frame(width: 84 * s, alignment: .trailing)
             Text(TimeFormat.format(balanceAfter))
                 .bold()
-                .frame(width: 84, alignment: .trailing)
+                .frame(width: 84 * s, alignment: .trailing)
         }
         .monospacedDigit()
-        .font(.callout)
-        .frame(minHeight: 22)
+        .font(.system(size: 12 * s))
+        .frame(minHeight: 22 * s)
     }
 }
 
@@ -409,18 +415,12 @@ private struct ActivityPicker: View {
     let model: AppModel
     @Binding var selection: Activity
     let extra: Activity?
+    @Environment(\.uiScale) private var s
 
     var body: some View {
-        Picker("Activity", selection: $selection) {
-            ForEach(model.state.allActivities) { activity in
-                Text(label(activity)).tag(activity)
-            }
-            if let extra {
-                Divider()
-                Text(extraLabel(extra)).tag(extra)
-            }
-        }
-        .labelsHidden()
+        ScaledChoiceButton(
+            options: model.state.allActivities, extra: extra, selection: $selection,
+            title: { $0 == extra ? extraLabel($0) : label($0) }, scale: s)
     }
 
     private func extraLabel(_ a: Activity) -> String {

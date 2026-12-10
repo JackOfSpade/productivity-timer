@@ -67,26 +67,25 @@ struct BankPopover: View {
     @State private var amount = ""
     @State private var note = ""
     @State private var error: String?
+    @Environment(\.uiScale) private var s
 
     private var wage: WageRate { model.wage }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 12 * s) {
+            VStack(alignment: .leading, spacing: 2 * s) {
                 Text(MoneyFormat.format(model.bankedDollars))
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 28 * s, weight: .bold))
                     .foregroundStyle(Color.dollarGreen)
                     .monospacedDigit()
                 Text("\(DurationFormat.format(model.state.bankedSeconds)) of free time banked at \(MoneyFormat.format(wage.hourly))/hr")
+                    .font(.system(size: 13 * s))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
 
-            Picker("Action", selection: $tab) {
-                ForEach(BankTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            ScaledSegmentedPicker(
+                options: BankTab.allCases, selection: $tab, title: \.rawValue, scale: s)
             .onChange(of: tab) {
                 amount = ""
                 note = ""
@@ -98,16 +97,16 @@ struct BankPopover: View {
                 .onChange(of: note) { error = nil }
 
             if let error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).font(.system(size: 11 * s)).foregroundStyle(.red)
             }
 
             Divider()
-            BankLogList(log: model.state.bankLog)
+            BankLogList(log: model.state.bankLog, scale: s)
             Divider()
             footer
         }
-        .padding(14)
-        .frame(width: 380)
+        .padding(14 * s)
+        .frame(width: 380 * s)
     }
 
     @ViewBuilder
@@ -115,46 +114,57 @@ struct BankPopover: View {
         switch tab {
         case .bank:
             let available = max(0, model.balance)
-            HStack {
+            HStack(spacing: 6 * s) {
                 TextField("Time", text: $amount, prompt: Text("30 (minutes) or 1:30:00"))
                     .onSubmit { submit(all: false) }
+                    .modifier(field)
                     .help("H:MM:SS, M:SS, or minutes")
                 Button("All") { submit(all: true) }
+                    .buttonStyle(ScaledButtonStyle(scale: s))
                     .disabled(available <= 0)
                     .help("Bank all \(TimeFormat.format(available)) of free time")
                 Button("Bank") { submit(all: false) }
+                    .buttonStyle(ScaledButtonStyle(prominent: true, scale: s))
                     .keyboardShortcut(.defaultAction)
                     .disabled(bankPreviewSeconds == nil)
             }
             Text(bankPreview(available: available))
-                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                .font(.system(size: 11 * s)).foregroundStyle(.secondary).monospacedDigit()
         case .spend:
             TextField("What for?", text: $note, prompt: Text("Headphones"))
                 .onSubmit { submit(all: false) }
-            HStack {
+                .modifier(field)
+            HStack(spacing: 6 * s) {
                 TextField("Amount", text: $amount, prompt: Text("$25.00"))
                     .onSubmit { submit(all: false) }
+                    .modifier(field)
                 Button("Spend") { submit(all: false) }
+                    .buttonStyle(ScaledButtonStyle(prominent: true, scale: s))
                     .keyboardShortcut(.defaultAction)
                     .disabled(MoneyFormat.parse(amount) == nil)
             }
             Text(dollarPreview(prefix: "Uses", unit: "banked time"))
-                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                .font(.system(size: 11 * s)).foregroundStyle(.secondary).monospacedDigit()
         case .withdraw:
-            HStack {
+            HStack(spacing: 6 * s) {
                 TextField("Amount", text: $amount, prompt: Text("$10.00"))
                     .onSubmit { submit(all: false) }
+                    .modifier(field)
                 Button("All") { submit(all: true) }
+                    .buttonStyle(ScaledButtonStyle(scale: s))
                     .disabled(model.state.bankedSeconds <= 0)
                     .help("Turn the whole bank back into free time")
                 Button("Withdraw") { submit(all: false) }
+                    .buttonStyle(ScaledButtonStyle(prominent: true, scale: s))
                     .keyboardShortcut(.defaultAction)
                     .disabled(MoneyFormat.parse(amount) == nil)
             }
             Text(dollarPreview(prefix: "Adds back", unit: "free time"))
-                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                .font(.system(size: 11 * s)).foregroundStyle(.secondary).monospacedDigit()
         }
     }
+
+    private var field: InputFieldChrome { InputFieldChrome(scale: s, height: 28) }
 
     private var bankPreviewSeconds: Double? {
         TimeFormat.parse(amount).flatMap { $0 > 0 ? $0 : nil }
@@ -193,7 +203,7 @@ struct BankPopover: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4 * s) {
             Text("\(wage.source), checked \(wage.asOf.formatted(date: .abbreviated, time: .omitted)).")
             if model.wageNeedsReview {
                 Label {
@@ -206,7 +216,7 @@ struct BankPopover: View {
                 Text("Update reminder from \(wage.reviewDue.formatted(date: .abbreviated, time: .omitted)).")
             }
         }
-        .font(.caption)
+        .font(.system(size: 10 * s))
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -214,43 +224,45 @@ struct BankPopover: View {
 
 private struct BankLogList: View {
     let log: [BankTransaction]
+    let scale: Double
 
     var body: some View {
         if log.isEmpty {
             Text("No transactions yet.")
-                .font(.callout)
+                .font(.system(size: 12 * scale))
                 .foregroundStyle(.secondary)
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
+                LazyVStack(alignment: .leading, spacing: 6 * scale) {
                     ForEach(log.reversed()) { row($0) }
                 }
             }
-            .frame(maxHeight: 180)
+            .frame(maxHeight: 180 * scale)
         }
     }
 
     private func row(_ t: BankTransaction) -> some View {
-        HStack(spacing: 8) {
+        let s = scale
+        return HStack(spacing: 8 * s) {
             Image(systemName: icon(t.kind))
                 .foregroundStyle(.secondary)
-                .frame(width: 16)
+                .frame(width: 16 * s)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title(t)).lineLimit(1)
                 Text("\(t.at.formatted(date: .abbreviated, time: .shortened)) · \(MoneyFormat.format(t.hourlyRate))/hr")
-                    .font(.caption)
+                    .font(.system(size: 10 * s))
                     .foregroundStyle(.secondary)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 1) {
                 Text((t.kind == .deposit ? "+" : "−") + MoneyFormat.format(t.dollars))
                 Text(DurationFormat.format(t.seconds))
-                    .font(.caption)
+                    .font(.system(size: 10 * s))
                     .foregroundStyle(.secondary)
             }
             .monospacedDigit()
         }
-        .font(.callout)
+        .font(.system(size: 12 * s))
     }
 
     private func icon(_ kind: BankTransaction.Kind) -> String {

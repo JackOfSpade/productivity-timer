@@ -92,3 +92,52 @@ public enum RatioFormat {
 private extension Character {
     var isASCIIDigit: Bool { ("0"..."9").contains(self) }
 }
+
+/// Wall-clock times typed into the history editor.
+public enum ClockTimeFormat {
+    /// Parses a time ("2:36 PM", "2:36p", "1436", "14:36", "2 pm"), optionally after a
+    /// date ("Dec 10, 2:36 PM", "12/10 14:36"). Missing parts come from `base`.
+    public static func parse(_ raw: String, on base: Date, withDate: Bool) -> Date? {
+        let cal = Calendar.current
+        let cleaned = raw.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "\u{202F}", with: " ")  // narrow no-break space in "2:36 PM"
+            .lowercased()
+        guard let match = cleaned.firstMatch(
+            of: /(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?$/)
+        else { return nil }
+        guard var hour = Int(match.1) else { return nil }
+        let minute = match.2.flatMap { Int($0) } ?? 0
+        if let suffix = match.3 {
+            guard (1...12).contains(hour) else { return nil }
+            if suffix.hasPrefix("p"), hour != 12 { hour += 12 }
+            if suffix.hasPrefix("a"), hour == 12 { hour = 0 }
+        }
+        guard (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+
+        var day = cal.dateComponents([.year, .month, .day], from: base)
+        let datePart = cleaned[..<match.range.lowerBound]
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+            .replacingOccurrences(of: " at", with: "", options: .anchored.union(.backwards))
+        if !datePart.isEmpty {
+            guard withDate, let parsed = parseDay(String(datePart), year: day.year ?? 2000)
+            else { return nil }
+            day = parsed
+        }
+        day.hour = hour
+        day.minute = minute
+        return cal.date(from: day)
+    }
+
+    private static func parseDay(_ text: String, year: Int) -> DateComponents? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.defaultDate = Calendar.current.date(from: DateComponents(year: year))
+        for format in ["MMM d", "MMMM d", "M/d", "MMM d yyyy", "M/d/yyyy"] {
+            f.dateFormat = format
+            if let d = f.date(from: text) {
+                return Calendar.current.dateComponents([.year, .month, .day], from: d)
+            }
+        }
+        return nil
+    }
+}
