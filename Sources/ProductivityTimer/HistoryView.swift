@@ -363,16 +363,26 @@ private struct AdjustmentRow: View {
             .padding(.leading, 12)
             .frame(width: HistoryColumns.time, alignment: .leading)
             HStack(spacing: 6) {
-                Image(systemName: "pencil")
-                Text("Balance set manually")
-                Button {
-                    model.removeAdjustment(adjustment.id)
-                } label: {
-                    Image(systemName: "xmark.circle")
+                switch adjustment.kind {
+                case .manual:
+                    Image(systemName: "pencil")
+                    Text("Balance set manually")
+                    Button {
+                        model.removeAdjustment(adjustment.id)
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove this manual change")
+                    .accessibilityLabel("Remove manual balance change")
+                case .bankDeposit:
+                    Image(systemName: "banknote")
+                    Text("Moved to bank")
+                        .help("Undo by withdrawing from the bank")
+                case .bankWithdrawal:
+                    Image(systemName: "banknote")
+                    Text("Withdrawn from bank")
                 }
-                .buttonStyle(.borderless)
-                .help("Remove this manual change")
-                .accessibilityLabel("Remove manual balance change")
             }
             .foregroundStyle(.secondary)
             .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)

@@ -177,6 +177,69 @@ final class AppModel {
         } describe: { _ in "balance set to \(seconds) seconds" })
     }
 
+    // MARK: Bank
+
+    /// The wage banked time is valued at. Updated by hand; see `WageRate.current`.
+    let wage = WageRate.current
+
+    var bankedDollars: Double { state.bankedDollars(at: wage) }
+
+    /// True once the wage's next known change has passed (plus a buffer).
+    var wageNeedsReview: Bool { wage.needsReview(at: Date()) }
+
+    /// Returns a user-facing error message, or nil on success. `nil` text banks all
+    /// free time.
+    func bankTime(text: String?) -> String? {
+        var seconds: Double?
+        if let text {
+            guard let parsed = TimeFormat.parse(text), parsed > 0 else {
+                return "Enter time as H:MM:SS, M:SS, or minutes."
+            }
+            seconds = parsed
+        }
+        let wage = wage
+        return message(for: mutate("bankTime") { state, now in
+            try state.bankTime(seconds ?? state.balance(at: now), rate: wage, at: now)
+        } describe: { next in
+            let e = next.bankLog.last
+            return "banked \(e?.seconds ?? 0)s = \(MoneyFormat.format(e?.dollars ?? 0)) @ \(wage.hourly)/h"
+        })
+    }
+
+    /// Returns a user-facing error message, or nil on success. `nil` text withdraws everything.
+    func withdraw(text: String?) -> String? {
+        let dollars: Double
+        if let text {
+            guard let parsed = MoneyFormat.parse(text) else {
+                return "Enter a dollar amount like 12.50."
+            }
+            dollars = parsed
+        } else {
+            dollars = bankedDollars
+        }
+        let wage = wage
+        return message(for: mutate("withdraw") { state, now in
+            try state.withdraw(dollars: dollars, rate: wage, at: now)
+        } describe: { next in
+            let e = next.bankLog.last
+            return "withdrew \(MoneyFormat.format(e?.dollars ?? 0)) = \(e?.seconds ?? 0)s @ \(wage.hourly)/h"
+        })
+    }
+
+    /// Returns a user-facing error message, or nil on success.
+    func spend(text: String, note: String) -> String? {
+        guard let dollars = MoneyFormat.parse(text) else {
+            return "Enter a dollar amount like 12.50."
+        }
+        let wage = wage
+        return message(for: mutate("spend") { state, now in
+            try state.spend(dollars: dollars, note: note, rate: wage, at: now)
+        } describe: { next in
+            let e = next.bankLog.last
+            return "spent \(MoneyFormat.format(e?.dollars ?? 0)) (\(e?.seconds ?? 0)s) on \"\(note)\""
+        })
+    }
+
     // MARK: History
 
     /// Refreshes the display clock, e.g. when the history sheet opens while idle.
@@ -307,6 +370,10 @@ final class AppModel {
         case .cannotEditBuiltIn: return "Built-in activities cannot be edited."
         case .unknownActivity: return "That task no longer exists."
         case .invalidHistoryEdit: return "That history entry changed; try again."
+        case .invalidAmount: return "Enter an amount greater than zero."
+        case .notEnoughFreeTime: return "You don't have that much free time."
+        case .notEnoughBanked: return "The bank doesn't hold that much."
+        case .bankAdjustmentLocked: return "Bank transfers can't be removed; withdraw instead."
         case nil: return error.localizedDescription
         }
     }

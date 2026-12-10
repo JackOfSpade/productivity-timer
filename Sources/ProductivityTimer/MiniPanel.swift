@@ -289,8 +289,11 @@ struct MiniPanelView: View {
                         tile
                     }
                 }
+                MiniBankTile(model: model)
+                    .frame(width: Self.side, height: Self.side)
             }
-            .overlay(alignment: .topLeading) { liftedTile(gridSize: Self.layout.size(count: tiles.count)) }
+            // +1 for the bank tile.
+            .overlay(alignment: .topLeading) { liftedTile(gridSize: Self.layout.size(count: tiles.count + 1)) }
             .coordinateSpace(name: Self.gridSpace)
             .onPreferenceChange(TileFramePreferenceKey.self) { reorder.frames = $0 }
         }
@@ -354,6 +357,33 @@ struct MiniPanelView: View {
             try? await Task.sleep(for: .milliseconds(300))
             reorder.clearRecent(finishedTaskID)
         }
+    }
+}
+
+/// Read-only banked money, valued at today's wage.
+private struct MiniBankTile: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Image(systemName: "banknote")
+                .font(.system(size: 10, weight: .bold))
+            Text(MoneyFormat.format(model.bankedDollars))
+                .font(.system(size: 10, weight: .bold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
+        .foregroundStyle(.white)
+        .padding(3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.3)))
+        .overlay(alignment: .topTrailing) {
+            if model.wageNeedsReview {
+                Circle().fill(.orange).frame(width: 7, height: 7).padding(4)
+            }
+        }
+        .help("Bank: \(MoneyFormat.format(model.bankedDollars)) (\(DurationFormat.format(model.state.bankedSeconds)))")
     }
 }
 

@@ -17,6 +17,7 @@ struct ContentView: View {
                 content(width: geo.size.width, height: geo.size.height)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            BankBar(model: model)
             if !showingHistory {
                 AddTaskForm(model: model)
             }

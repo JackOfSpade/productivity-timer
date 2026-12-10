@@ -53,4 +53,5 @@ public struct Activity: Codable, Identifiable, Hashable, Sendable {
 public enum LedgerError: Error, Equatable {
     case emptyName, invalidRatio, invalidBalance, cannotDeleteBuiltIn, cannotEditBuiltIn
     case unknownActivity, invalidHistoryEdit
+    case invalidAmount, notEnoughFreeTime, notEnoughBanked, bankAdjustmentLocked
 }

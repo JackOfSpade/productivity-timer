@@ -22,17 +22,42 @@ public struct HistorySegment: Codable, Equatable, Sendable, Identifiable {
     public var delta: Double { activity.rate * duration }
 }
 
-/// A manual balance change ("set balance"), stored as a delta so that editing earlier
-/// history still shifts the current balance.
+/// What caused a balance adjustment.
+public enum AdjustmentKind: String, Codable, Sendable {
+    /// "Set balance". Can be removed from history.
+    case manual
+    /// Free time moved into the bank. Undone only by withdrawing.
+    case bankDeposit
+    /// Banked time moved back into free time.
+    case bankWithdrawal
+
+    public var isBank: Bool { self != .manual }
+}
+
+/// A balance change outside the timeline ("set balance", bank transfers), stored as a
+/// delta so that editing earlier history still shifts the current balance.
 public struct BalanceAdjustment: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     public var at: Date
     public var delta: Double
+    public var kind: AdjustmentKind
 
-    public init(id: UUID = UUID(), at: Date, delta: Double) {
+    public init(id: UUID = UUID(), at: Date, delta: Double, kind: AdjustmentKind = .manual) {
         self.id = id
         self.at = at
         self.delta = delta
+        self.kind = kind
+    }
+
+    enum CodingKeys: String, CodingKey { case id, at, delta, kind }
+
+    /// `kind` is optional on disk; older files only had manual changes.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        at = try c.decode(Date.self, forKey: .at)
+        delta = try c.decode(Double.self, forKey: .delta)
+        kind = try c.decodeIfPresent(AdjustmentKind.self, forKey: .kind) ?? .manual
     }
 }
 

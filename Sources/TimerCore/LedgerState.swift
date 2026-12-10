@@ -3,7 +3,7 @@ import Foundation
 /// Free-time ledger. The balance is stored as a value at an anchor time plus the
 /// active activity's rate, so it can be computed for any instant without ticking.
 public struct LedgerState: Codable, Equatable, Sendable {
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     /// History older than this is folded into `historyBase` and can no longer be edited.
     public static let historyRetention: TimeInterval = 14 * 24 * 3600
@@ -25,6 +25,8 @@ public struct LedgerState: Codable, Equatable, Sendable {
     /// Balance at the start of the retained history. Invariant:
     /// `anchorBalance == historyBase + Σ history.delta + Σ adjustments.delta`.
     public var historyBase: Double
+    /// Every bank transaction, oldest first. Kept forever; the banked time is their sum.
+    public var bankLog: [BankTransaction]
 
     public init(now: Date) {
         version = Self.currentVersion
@@ -36,11 +38,12 @@ public struct LedgerState: Codable, Equatable, Sendable {
         history = []
         adjustments = []
         historyBase = 0
+        bankLog = []
     }
 
     enum CodingKeys: String, CodingKey {
         case version, anchorBalance, anchor, activeID, tasks, lastSeen
-        case history, adjustments, historyBase
+        case history, adjustments, historyBase, bankLog
     }
 
     /// History fields are optional on disk so version 1 files still load; their
@@ -56,6 +59,7 @@ public struct LedgerState: Codable, Equatable, Sendable {
         history = try c.decodeIfPresent([HistorySegment].self, forKey: .history) ?? []
         adjustments = try c.decodeIfPresent([BalanceAdjustment].self, forKey: .adjustments) ?? []
         historyBase = try c.decodeIfPresent(Double.self, forKey: .historyBase) ?? anchorBalance
+        bankLog = try c.decodeIfPresent([BankTransaction].self, forKey: .bankLog) ?? []
     }
 
     /// Countdown first, then user tasks, then "none".
@@ -206,6 +210,7 @@ public struct LedgerState: Codable, Equatable, Sendable {
         }
         if !anchorBalance.isFinite { anchorBalance = 0 }
         if activity(withID: activeID) == nil { activeID = Activity.noneID }
+        bankLog.removeAll { !$0.isValid }
         if !historyIsValid {
             history = []
             adjustments = []
@@ -399,6 +404,8 @@ extension LedgerState {
         guard let i = adjustments.firstIndex(where: { $0.id == id }) else {
             throw LedgerError.invalidHistoryEdit
         }
+        // Removing a bank transfer would leave the bank out of step with free time.
+        guard !adjustments[i].kind.isBank else { throw LedgerError.bankAdjustmentLocked }
         adjustments.remove(at: i)
         normalizeHistory()
     }
