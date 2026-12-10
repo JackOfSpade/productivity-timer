@@ -373,6 +373,7 @@ private struct MiniBankTile: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
+                .foregroundStyle(Color.dollarGreen)
         }
         .foregroundStyle(.white)
         .padding(3)

@@ -10,6 +10,16 @@ struct ContentView: View {
     @State private var balanceError: String?
     @FocusState private var balanceFieldFocused: Bool
     @State private var pendingDelete: Activity?
+    @State private var windowSize = CGSize(width: 800, height: 600)
+
+    /// Footer size relative to its smallest design, following the window like the tiles do.
+    private var footerScale: Double {
+        let s = min(windowSize.width / 1000, windowSize.height / 700)
+        return min(max(s, 1), 2.5)
+    }
+
+    /// One row fits once the window is wider than the bank pill plus the add-task row.
+    private var footerIsWide: Bool { windowSize.width >= 900 * footerScale }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -17,15 +27,26 @@ struct ContentView: View {
                 content(width: geo.size.width, height: geo.size.height)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            BankBar(model: model)
-            if !showingHistory {
-                AddTaskForm(model: model)
+            // One compact row when there is room, stacked otherwise. AnyLayout keeps the
+            // views' identity, so text typed in the add-task fields survives a resize.
+            let layout = footerIsWide
+                ? AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            layout {
+                BankBar(model: model, scale: footerScale)
+                    .fixedSize()
+                if footerIsWide { Spacer(minLength: 0) }
+                if !showingHistory {
+                    AddTaskForm(model: model, scale: footerScale)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let err = balanceError ?? model.lastError {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
         }
         .padding()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         // History rows need more width than the tile grid.
         .frame(minWidth: showingHistory ? 760 : 360, minHeight: 420)
         .confirmationDialog(
@@ -415,6 +436,7 @@ struct ActivityButtonStyle: ButtonStyle {
 
 struct AddTaskForm: View {
     let model: AppModel
+    var scale: Double = 1
     @State private var name = ""
     @State private var ratio = ""
     @State private var error: String?
@@ -425,17 +447,36 @@ struct AddTaskForm: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                TextField("Task name", text: $name)
+        let s = scale
+        VStack(alignment: .leading, spacing: 6 * s) {
+            HStack(spacing: 8 * s) {
+                TextField("Task name", text: $name, prompt: Text("New task name"))
                     .onSubmit(add)
+                    .textFieldStyle(.plain)
+                    .modifier(InputFieldChrome(icon: "plus.circle", scale: s))
+                    .frame(minWidth: 90, maxWidth: 280 * s)
                 TextField("Ratio (free min per min)", text: $ratio, prompt: Text("0.5"))
                     .onSubmit(add)
-                Button("Add", action: add)
-                    .disabled(!canAdd)
+                    .textFieldStyle(.plain)
+                    .monospacedDigit()
+                    .modifier(InputFieldChrome(icon: "hourglass", suffix: "free min / min", scale: s))
+                    .frame(minWidth: 130, maxWidth: 210 * s)
+                    .help("Free minutes earned per minute of this task")
+                Button(action: add) {
+                    Label("Add", systemImage: "plus")
+                        .font(.system(size: 15 * s, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14 * s)
+                        .frame(height: 40 * s)
+                        .background(RoundedRectangle(cornerRadius: 10 * s).fill(Color.accentColor))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(canAdd ? 1 : 0.4)
+                .disabled(!canAdd)
             }
             if let error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).font(.system(size: 11 * s)).foregroundStyle(.red)
             }
         }
     }
@@ -449,6 +490,34 @@ struct AddTaskForm: View {
             ratio = ""
             error = nil
         }
+    }
+}
+
+/// Rounded, visible input chrome so the add-task fields stand out on the dark window.
+private struct InputFieldChrome: ViewModifier {
+    let icon: String
+    var suffix: String? = nil
+    var scale: Double = 1
+
+    func body(content: Content) -> some View {
+        let s = scale
+        HStack(spacing: 6 * s) {
+            Image(systemName: icon)
+                .font(.system(size: 14 * s))
+                .foregroundStyle(.secondary)
+            content
+                .font(.system(size: 16 * s))
+            if let suffix {
+                Text(suffix)
+                    .font(.system(size: 12 * s))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 10 * s)
+        .frame(height: 40 * s)
+        .background(RoundedRectangle(cornerRadius: 10 * s).fill(Color.primary.opacity(0.09)))
+        .overlay(RoundedRectangle(cornerRadius: 10 * s).strokeBorder(Color.primary.opacity(0.18)))
     }
 }
 

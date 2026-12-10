@@ -4,32 +4,48 @@ import TimerCore
 /// Row under the tile grid showing the banked money; opens the bank popover.
 struct BankBar: View {
     let model: AppModel
+    var scale: Double = 1
     @State private var showing = false
 
     var body: some View {
+        let s = scale
         Button {
             showing.toggle()
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "banknote")
-                Text("Bank")
-                Text(MoneyFormat.format(model.bankedDollars))
-                    .bold()
-                    .monospacedDigit()
-                Text("· \(DurationFormat.format(model.state.bankedSeconds)) banked")
+            HStack(spacing: 10 * s) {
+                Image(systemName: "banknote.fill")
+                    .font(.system(size: 16 * s, weight: .semibold))
+                    .foregroundStyle(Color.dollarGreen)
+                    .frame(width: 32 * s, height: 32 * s)
+                    .background(Circle().fill(Color.dollarGreen.opacity(0.18)))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Bank")
+                        .font(.system(size: 10 * s, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(MoneyFormat.format(model.bankedDollars))
+                        .font(.system(size: 18 * s, weight: .bold))
+                        .foregroundStyle(Color.dollarGreen)
+                        .monospacedDigit()
+                }
+                Text("\(DurationFormat.format(model.state.bankedSeconds)) banked")
+                    .font(.system(size: 14 * s))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                Spacer()
+                    .padding(.leading, 4 * s)
                 if model.wageNeedsReview {
                     Label("Wage update due", systemImage: "exclamationmark.circle.fill")
                         .foregroundStyle(.orange)
-                        .font(.caption)
+                        .font(.system(size: 11 * s))
                 }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11 * s, weight: .semibold))
+                    .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary))
+            .padding(.leading, 4 * s)
+            .padding(.trailing, 14 * s)
+            .frame(height: 40 * s)
+            .background(RoundedRectangle(cornerRadius: 10 * s).fill(Color.primary.opacity(0.09)))
+            .overlay(RoundedRectangle(cornerRadius: 10 * s).strokeBorder(Color.primary.opacity(0.16)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -59,6 +75,7 @@ struct BankPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(MoneyFormat.format(model.bankedDollars))
                     .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(Color.dollarGreen)
                     .monospacedDigit()
                 Text("\(DurationFormat.format(model.state.bankedSeconds)) of free time banked at \(MoneyFormat.format(wage.hourly))/hr")
                     .foregroundStyle(.secondary)
@@ -78,6 +95,7 @@ struct BankPopover: View {
 
             form
                 .onChange(of: amount) { error = nil }
+                .onChange(of: note) { error = nil }
 
             if let error {
                 Text(error).font(.caption).foregroundStyle(.red)
@@ -98,7 +116,7 @@ struct BankPopover: View {
         case .bank:
             let available = max(0, model.balance)
             HStack {
-                TextField("Time", text: $amount, prompt: Text("1:30:00 or 90"))
+                TextField("Time", text: $amount, prompt: Text("30 (minutes) or 1:30:00"))
                     .onSubmit { submit(all: false) }
                     .help("H:MM:SS, M:SS, or minutes")
                 Button("All") { submit(all: true) }
@@ -112,6 +130,7 @@ struct BankPopover: View {
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
         case .spend:
             TextField("What for?", text: $note, prompt: Text("Headphones"))
+                .onSubmit { submit(all: false) }
             HStack {
                 TextField("Amount", text: $amount, prompt: Text("$25.00"))
                     .onSubmit { submit(all: false) }
@@ -119,7 +138,7 @@ struct BankPopover: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(MoneyFormat.parse(amount) == nil)
             }
-            Text(dollarPreview(prefix: "Uses"))
+            Text(dollarPreview(prefix: "Uses", unit: "banked time"))
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
         case .withdraw:
             HStack {
@@ -132,7 +151,7 @@ struct BankPopover: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(MoneyFormat.parse(amount) == nil)
             }
-            Text(dollarPreview(prefix: "Adds back"))
+            Text(dollarPreview(prefix: "Adds back", unit: "free time"))
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }
     }
@@ -144,14 +163,15 @@ struct BankPopover: View {
     private func bankPreview(available: Double) -> String {
         let free = "Free time available: \(TimeFormat.format(available))"
         guard let s = bankPreviewSeconds else { return free }
+        if s > available + 1 { return "More than your \(TimeFormat.format(available)) of free time" }
         return "\(DurationFormat.format(s)) → \(MoneyFormat.format(wage.dollars(forSeconds: s))) · \(free)"
     }
 
-    private func dollarPreview(prefix: String) -> String {
-        guard let d = MoneyFormat.parse(amount), d > 0 else {
-            return "\(MoneyFormat.format(model.bankedDollars)) available"
-        }
-        return "\(prefix) \(DurationFormat.format(wage.seconds(forDollars: d))) of free time"
+    private func dollarPreview(prefix: String, unit: String) -> String {
+        let held = MoneyFormat.format(model.bankedDollars)
+        guard let d = MoneyFormat.parse(amount), d > 0 else { return "\(held) available" }
+        if d > model.bankedDollars + 0.005 { return "More than the \(held) in the bank" }
+        return "\(prefix) \(DurationFormat.format(wage.seconds(forDollars: d))) of \(unit)"
     }
 
     private func submit(all: Bool) {
@@ -248,4 +268,9 @@ private struct BankLogList: View {
         case .withdrawal: return "Back to free time"
         }
     }
+}
+
+extension Color {
+    /// "Dollar bill" green (#85BB65), the common reference for the green ink on US notes.
+    static let dollarGreen = Color(.sRGB, red: 133 / 255, green: 187 / 255, blue: 101 / 255)
 }

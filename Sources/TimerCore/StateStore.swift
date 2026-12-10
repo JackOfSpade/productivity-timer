@@ -79,7 +79,22 @@ public struct StateStore: Sendable {
             var state = decoded
             state.sanitize()
             if state != decoded {
-                logger?.warning("state sanitized: invalid entries dropped", category: "store")
+                // Merging touching segments and float re-summing also change the state;
+                // only lost entries are worth a warning.
+                let dropped = [
+                    ("tasks", decoded.tasks.count - state.tasks.count),
+                    ("bank entries", decoded.bankLog.count - state.bankLog.count),
+                    ("adjustments", decoded.adjustments.count - state.adjustments.count),
+                    ("history segments (reset)", state.history.isEmpty ? decoded.history.count : 0),
+                ].filter { $0.1 > 0 }
+                if dropped.isEmpty, state.activeID == decoded.activeID {
+                    logger?.debug("state normalized on load", category: "store")
+                } else {
+                    let what = dropped.map { "\($0.1) \($0.0)" }.joined(separator: ", ")
+                    logger?.warning(
+                        "state sanitized: dropped \(what.isEmpty ? "invalid active task" : what)",
+                        category: "store")
+                }
             }
             logger?.info(
                 "loaded state from \(url.path) (\(state.tasks.count) tasks)", category: "store")
